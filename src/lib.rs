@@ -604,6 +604,12 @@ fn rs_get_patch_instructions(
 		blocks.push(block_info);
 	}
 
+	if seq_matches {
+		// The last block has no following block. Its key is only its own rsum,
+		// which is combined with the rsum of the zero padding after the end of the file.
+		rsum_set.insert(0);
+	}
+
 	if sum_block_size != zsync_file_info.length {
 		return Err(PyValueError::new_err(format!(
 			"Sum of block sizes {} does not match file info length {}",

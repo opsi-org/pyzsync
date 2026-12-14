@@ -1363,6 +1363,13 @@ def test_get_patch_instructions_seq_match_with_zero_padding(tmp_path: Path) -> N
 	assert PatchInstruction(source=0, source_offset=4113, target_offset=0, size=2048) in instructions
 
 
+def test_get_patch_instructions_last_block_with_seq_matches(tmp_path: Path) -> None:
+	remote_data = randbytes(4096 + 500)
+	local_data = bytes([remote_data[0] ^ 0xFF]) + remote_data[1:]
+	instructions = get_instructions_for_data(tmp_path, remote_data, local_data)
+	assert sum(inst.size for inst in instructions if inst.source == 0) == 2048 + 500
+
+
 def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:
 	local_file = tmp_path / "local"
 	local_file.write_bytes(randbytes(10_000))
