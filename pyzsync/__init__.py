@@ -180,7 +180,7 @@ class HTTPPatcher(Patcher):
 	) -> None:
 		super().__init__(instructions, target_file)
 		self._url = urlparse(url)
-		self._headers = headers if isinstance(headers, CaseInsensitiveDict) else CaseInsensitiveDict(headers)
+		self._headers = CaseInsensitiveDict(dict(headers.items()) if headers else None)
 		self._headers["Accept-Encoding"] = "identity"
 		self._read_timeout = read_timeout
 		self._max_ranges_per_request = max_ranges_per_request

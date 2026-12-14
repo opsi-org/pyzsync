@@ -855,6 +855,12 @@ def test_http_patcher_keeps_query_string(tmp_path: Path) -> None:
 	assert target_file.read_bytes() == b"23456"
 
 
+def test_http_patcher_does_not_modify_headers() -> None:
+	for headers in (CaseInsensitiveDict({"X-Test": "1"}), {"X-Test": "1"}):
+		HTTPPatcher([], BytesIO(), "http://localhost/mock", headers=headers)
+		assert dict(headers.items()) == {"X-Test": "1"}
+
+
 def test_patch_file_local(tmp_path: Path) -> None:
 	remote_file = tmp_path / "remote"
 	remote_zsync_file = tmp_path / "remote.zsync"
