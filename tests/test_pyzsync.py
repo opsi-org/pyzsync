@@ -849,10 +849,12 @@ def test_http_patcher_keeps_query_string(tmp_path: Path) -> None:
 	with http_server(tmp_path) as (port, requests):
 		instructions = [PatchInstruction(source=SOURCE_REMOTE, source_offset=2, target_offset=0, size=5)]
 		with open(target_file, "wb") as tfh:
-			HTTPPatcher(instructions, tfh, f"http://localhost:{port}/remote?token=abc").run()
+			patcher = HTTPPatcher(instructions, tfh, f"http://localhost:{port}/remote?token=abc")
+			patcher.run()
 
 	assert requests[0].path == "/remote?token=abc"
 	assert target_file.read_bytes() == b"23456"
+	assert patcher._session is None
 
 
 def test_http_patcher_does_not_modify_headers() -> None:

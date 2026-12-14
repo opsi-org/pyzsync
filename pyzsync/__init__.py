@@ -201,7 +201,15 @@ class HTTPPatcher(Patcher):
 	def url(self) -> str:
 		return self._url.geturl()
 
+	def close(self) -> None:
+		"""Close the connection to the server."""
+		if self._session:
+			self._session.close()
+		self._session = None
+		self._response = None
+
 	def _send_request(self) -> tuple[int, CaseInsensitiveDict]:
+		self.close()
 		conn_class = HTTPConnection if self._url.scheme == "http" else HTTPSConnection
 		target = self._url.path or "/"
 		if self._url.query:
@@ -286,6 +294,12 @@ class HTTPPatcher(Patcher):
 			self._set_content_range(content_range)
 
 	def run(self) -> None:
+		try:
+			self._run()
+		finally:
+			self.close()
+
+	def _run(self) -> None:
 		boundary_len = 0
 		raw_data = b""
 		range_pos = self._content_range.start if self._content_range else -1
