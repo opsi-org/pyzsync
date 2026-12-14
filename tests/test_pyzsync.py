@@ -1408,6 +1408,18 @@ def test_get_patch_instructions_identical_file_with_callback(tmp_path: Path) -> 
 	assert positions == [(0, 10_000), (10_000, 10_000)]
 
 
+def test_get_patch_instructions_does_not_create_missing_files(tmp_path: Path) -> None:
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(randbytes(5000))
+	missing_file = tmp_path / "missing"
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+
+	instructions = get_patch_instructions(zsync_info, missing_file)
+
+	assert instructions == [PatchInstruction(source=SOURCE_REMOTE, source_offset=0, target_offset=0, size=5000)]
+	assert not missing_file.exists()
+
+
 def test_get_patch_instructions_progress_callback_positions(tmp_path: Path) -> None:
 	remote_file = tmp_path / "remote"
 	remote_file.write_bytes(randbytes(300_000))

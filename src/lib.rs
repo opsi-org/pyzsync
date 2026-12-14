@@ -678,7 +678,7 @@ fn rs_get_patch_instructions(
 
 		info!("Processing file #{}: {:?}", file_id, file_path);
 		if !file_path.exists() {
-			File::create(file_path)?;
+			debug!("File #{} does not exist, skipping it", file_id);
 			continue;
 		}
 		let file = File::open(file_path)?;
