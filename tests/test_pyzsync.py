@@ -1343,7 +1343,9 @@ def test_original_zsyncmake_compatibility(tmp_path: Path, file_size: int) -> Non
 	local_bytes = sum(i.size for i in instructions if i.source != SOURCE_REMOTE)
 	speedup = local_bytes * 100 / zsync_info.length
 	print(f"Speedup: {speedup} %")
-	assert round(speedup) == 80
+	# Blocks which are followed by a changed block cannot be found with sequential matches.
+	# Depending on the version, zsyncmake does not always use sequential matches.
+	assert round(speedup) == (80 if zsync_info.seq_matches == 2 else 90)
 
 	shutil.rmtree(tmp_path)
 
