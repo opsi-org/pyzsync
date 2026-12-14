@@ -997,7 +997,7 @@ fn _write_zsync_file(zsync_file_info: ZsyncFileInfo, zsync_file_path: PathBuf) -
 		)
 		.as_bytes(),
 	)?;
-	file.write_all(format!("URL: {}\n", zsync_file_info.filename.trim()).as_bytes())?;
+	file.write_all(format!("URL: {}\n", zsync_file_info.url.trim()).as_bytes())?;
 	file.write_all(format!("SHA-1: {}\n", hex::encode(zsync_file_info.sha1)).as_bytes())?;
 	if zsync_file_info.sha256 != [0u8; 32] {
 		file.write_all(format!("SHA-256: {}\n", hex::encode(zsync_file_info.sha256)).as_bytes())?;

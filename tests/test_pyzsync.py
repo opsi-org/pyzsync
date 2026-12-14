@@ -569,6 +569,29 @@ def test_write_zsync_file(tmp_path: Path, rsum_bytes: int) -> None:
 	shutil.rmtree(tmp_path)
 
 
+def test_write_zsync_file_url(tmp_path: Path) -> None:
+	zsync_file = tmp_path / "test.zsync"
+	file_info = ZsyncFileInfo(
+		zsync="0.6.2",
+		producer="",
+		filename="test",
+		url="https://example.org/files/test.bin",
+		sha1=bytes(20),
+		sha256=bytes(32),
+		mtime=datetime.fromisoformat("2023-05-25T18:37:04+00:00"),
+		length=0,
+		block_size=2048,
+		seq_matches=1,
+		rsum_bytes=2,
+		checksum_bytes=3,
+		block_info=[],
+	)
+	write_zsync_file(file_info, zsync_file)
+
+	assert read_zsync_file(zsync_file).url == "https://example.org/files/test.bin"
+	assert read_zsync_file(zsync_file).filename == "test"
+
+
 def test_big_zsync_file(tmp_path: Path) -> None:
 	test_file = tmp_path / "test.big"
 
