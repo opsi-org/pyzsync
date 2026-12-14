@@ -397,6 +397,23 @@ fn rs_calc_block_size(file_size: u64) -> u16 {
 	}
 }
 
+/// Call the progress callback (if any). A truthy return value aborts the operation.
+fn call_progress_callback(
+	py: Python<'_>,
+	progress_callback: &Py<PyAny>,
+	position: u64,
+	total: u64,
+) -> PyResult<()> {
+	if progress_callback.is_none(py) {
+		return Ok(());
+	}
+	let result = progress_callback.call1(py, (position, total))?;
+	if result.is_truthy(py)? {
+		return Err(PyRuntimeError::new_err("Aborted by progress callback"));
+	}
+	Ok(())
+}
+
 #[allow(clippy::type_complexity)]
 fn _calc_block_infos(
 	py: Python<'_>,
@@ -442,9 +459,7 @@ fn _calc_block_infos(
 	let mut reader = BufReader::with_capacity(IO_BUFFER_SIZE, file);
 	let mut block = vec![0u8; block_size as usize];
 
-	if !progress_callback.is_none(py) {
-		progress_callback.call(py, (0, block_count), None)?;
-	}
+	call_progress_callback(py, &progress_callback, 0, block_count)?;
 
 	for block_id in 0..block_count {
 		let offset = block_id * block_size as u64;
@@ -477,14 +492,7 @@ fn _calc_block_infos(
 			rsum,
 		};
 		block_infos.push(block_info);
-		if !progress_callback.is_none(py) {
-			let abort: Py<PyAny> = progress_callback
-				.call(py, (block_id + 1, block_count), None)?
-				.extract(py)?;
-			if abort.is_truthy(py)? {
-				return Err(PyRuntimeError::new_err("Aborted by progress callback"));
-			}
-		}
+		call_progress_callback(py, &progress_callback, block_id + 1, block_count)?;
 	}
 	let sha1_digest = sha1.finalize();
 	let sha256_digest = sha256.finalize();
@@ -674,14 +682,7 @@ fn rs_get_patch_instructions(
 		// Add matches to patch_instructions.
 		loop {
 			if block_ids_found.len() == block_count {
-				if !progress_callback.is_none(py) {
-					let abort: Py<PyAny> = progress_callback
-						.call(py, (end_pos, end_pos), None)?
-						.extract(py)?;
-					if abort.is_truthy(py)? {
-						return Err(PyRuntimeError::new_err("Aborted by progress callback"));
-					}
-				}
+				call_progress_callback(py, &progress_callback, end_pos, end_pos)?;
 				break;
 			}
 
@@ -700,14 +701,7 @@ fn rs_get_patch_instructions(
 					checksum_lookups,
 					checksum_matches
 				);
-				if !progress_callback.is_none(py) {
-					let abort: Py<PyAny> = progress_callback
-						.call(py, (pos, end_pos), None)?
-						.extract(py)?;
-					if abort.is_truthy(py)? {
-						return Err(PyRuntimeError::new_err("Aborted by progress callback"));
-					}
-				}
+				call_progress_callback(py, &progress_callback, pos, end_pos)?;
 			}
 
 			if pos >= end_pos {

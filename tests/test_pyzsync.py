@@ -1500,6 +1500,9 @@ def test_calc_block_infos_progress(tmp_path: Path) -> None:
 	with pytest.raises(RuntimeError, match="Aborted by progress callback"):
 		calc_block_infos(test_file, 4096, 4, 16, progress_callback=progress_callback_abort)
 
+	with pytest.raises(RuntimeError, match="Aborted by progress callback"):
+		calc_block_infos(test_file, 4096, 4, 16, progress_callback=lambda *_: True)
+
 
 def test_create_zsync_info_progress(tmp_path: Path) -> None:
 	test_file = tmp_path / "test"
