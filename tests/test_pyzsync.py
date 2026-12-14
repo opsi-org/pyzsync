@@ -361,14 +361,12 @@ def test_get_patch_instructions(tmp_path: Path) -> None:
 	assert instructions[1].source_offset == 2048
 	assert instructions[1].target_offset == 2048
 	assert instructions[1].size == 4096
+	# Adjacent blocks of the local file are merged
+	assert len(instructions) == 3
 	assert instructions[2].source == 0
 	assert instructions[2].source_offset == 2048
 	assert instructions[2].target_offset == 6144
-	assert instructions[2].size == 2048
-	assert instructions[3].source == 0
-	assert instructions[3].source_offset == 4096
-	assert instructions[3].target_offset == 8192
-	assert instructions[3].size == 817
+	assert instructions[2].size == 2048 + 817
 
 	sha1 = patch_file(local_file, instructions, patcher_factory)
 	assert sha1.hex() == info.sha1.hex()
@@ -1005,15 +1003,13 @@ def test_patch_file_http(tmp_path: Path, max_ranges_per_request: int) -> None:
 	for inst in instructions:
 		print(inst.source, inst.source_offset, inst.size, "=>", inst.target_offset)
 
-	# R:0, L:1, L:2, L:3, R:4-6, L:7, R:8-9
-	assert len(instructions) == 7
+	# R:0, L:1-3, R:4-6, L:7, R:8-9
+	assert len(instructions) == 5
 	assert instructions[0].source == SOURCE_REMOTE
 	assert instructions[1].source != SOURCE_REMOTE
-	assert instructions[2].source != SOURCE_REMOTE
+	assert instructions[2].source == SOURCE_REMOTE
 	assert instructions[3].source != SOURCE_REMOTE
 	assert instructions[4].source == SOURCE_REMOTE
-	assert instructions[5].source != SOURCE_REMOTE
-	assert instructions[6].source == SOURCE_REMOTE
 
 	remote_bytes = sum(i.size for i in instructions if i.source == SOURCE_REMOTE)
 
@@ -1360,7 +1356,7 @@ def test_get_patch_instructions_seq_match_with_zero_padding(tmp_path: Path) -> N
 	# Local data and the (shorter) last block of the remote file are followed by the end of the file
 	remote_data = randbytes(2048 + 500)
 	instructions = get_instructions_for_data(tmp_path, remote_data, randbytes(4113) + remote_data)
-	assert PatchInstruction(source=0, source_offset=4113, target_offset=0, size=2048) in instructions
+	assert instructions == [PatchInstruction(source=0, source_offset=4113, target_offset=0, size=2048 + 500)]
 
 
 def test_get_patch_instructions_last_block_with_seq_matches(tmp_path: Path) -> None:

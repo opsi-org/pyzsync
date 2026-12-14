@@ -770,7 +770,26 @@ fn rs_get_patch_instructions(
 		)));
 	}
 
-	Ok(patch_instructions)
+	Ok(merge_adjacent_instructions(patch_instructions))
+}
+
+/// Merge instructions which read from and write to adjacent areas.
+/// Consecutive blocks of the local file are copied with a single instruction.
+fn merge_adjacent_instructions(instructions: Vec<PatchInstruction>) -> Vec<PatchInstruction> {
+	let mut merged: Vec<PatchInstruction> = Vec::with_capacity(instructions.len());
+	for inst in instructions {
+		if let Some(last) = merged.last_mut() {
+			if last.source == inst.source
+				&& last.source_offset + last.size == inst.source_offset
+				&& last.target_offset + last.size == inst.target_offset
+			{
+				last.size += inst.size;
+				continue;
+			}
+		}
+		merged.push(inst);
+	}
+	merged
 }
 
 fn _create_zsync_info(
