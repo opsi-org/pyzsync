@@ -10,7 +10,7 @@
 //! window is looked up in an index of the remote blocks. If the rsum matches, the md4 checksum
 //! is compared as well.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
 
@@ -18,6 +18,45 @@ use crate::{md4, roll_rsum, rsum_of, BlockInfo, PatchInstruction};
 
 /// Size of the chunks read from the local file.
 const READ_CHUNK_SIZE: usize = 1024 * 1024;
+/// Bits per block in the filters, a bigger number leads to fewer false positives.
+const FILTER_BITS_PER_BLOCK: usize = 16;
+const FILTER_MIN_BITS: usize = 1 << 16;
+// 8 MiB
+const FILTER_MAX_BITS: usize = 1 << 26;
+
+/// A bit set for fast negative checks. It can contain false positives, but no false negatives.
+struct BitFilter {
+	bits: Vec<u64>,
+	shift: u32,
+}
+
+impl BitFilter {
+	fn new(entries: usize) -> Self {
+		let bit_count = (entries * FILTER_BITS_PER_BLOCK)
+			.next_power_of_two()
+			.clamp(FILTER_MIN_BITS, FILTER_MAX_BITS);
+		BitFilter {
+			bits: vec![0u64; bit_count / 64],
+			shift: 32 - bit_count.trailing_zeros(),
+		}
+	}
+
+	#[inline(always)]
+	fn bit(&self, hash: u32) -> u32 {
+		hash.wrapping_mul(0x9E37_79B1) >> self.shift
+	}
+
+	fn insert(&mut self, hash: u32) {
+		let bit = self.bit(hash);
+		self.bits[(bit >> 6) as usize] |= 1u64 << (bit & 63);
+	}
+
+	#[inline(always)]
+	fn contains(&self, hash: u32) -> bool {
+		let bit = self.bit(hash);
+		self.bits[(bit >> 6) as usize] & (1u64 << (bit & 63)) != 0
+	}
+}
 
 #[derive(Default)]
 pub struct ScanStats {
@@ -35,11 +74,13 @@ pub struct BlockIndex<'a> {
 	seq_matches: bool,
 	rsum_mask: u32,
 	block_shift: u32,
-	// The rsum_set is used for fast negative checking.
-	// If the set does not contain <rsum>, the hash does not exist in the block info.
-	rsum_set: HashSet<u32>,
-	// <block-rsum> => <block-md4> => <list of matching blocks>
-	map: BTreeMap<u32, BTreeMap<&'a [u8], Vec<&'a BlockInfo>>>,
+	// Filters for fast negative checking.
+	// If the filter does not contain the rsum (or the combined rsum),
+	// the hash does not exist in the block info.
+	rsum_filter: BitFilter,
+	key_filter: BitFilter,
+	// All blocks sorted by <block-rsum> (combined with the rsum of the following block)
+	blocks: Vec<(u32, &'a BlockInfo)>,
 }
 
 impl<'a> BlockIndex<'a> {
@@ -57,30 +98,28 @@ impl<'a> BlockIndex<'a> {
 		} else {
 			(1u32 << rsum_bits) - 1
 		};
+		let mut rsum_filter = BitFilter::new(block_infos.len());
+		let mut key_filter = BitFilter::new(block_infos.len());
 
-		let mut rsum_set: HashSet<u32> = HashSet::new();
-		let mut map = BTreeMap::new();
+		let mut blocks = Vec::with_capacity(block_infos.len());
 		for (idx, block_info) in block_infos.iter().enumerate() {
 			let mut hash = block_info.rsum & rsum_mask;
 
-			rsum_set.insert(hash);
+			rsum_filter.insert(hash);
 			if seq_matches && idx + 1 < block_infos.len() {
 				// Combine rsum and rsum of following block
 				hash ^= (block_infos[idx + 1].rsum & rsum_mask) << 16;
 			}
-
-			let checksum = &block_info.checksum[0..checksum_bytes];
-			let by_checksum = map.entry(hash).or_insert_with(BTreeMap::new);
-			by_checksum
-				.entry(checksum)
-				.or_insert_with(Vec::new)
-				.push(block_info);
+			key_filter.insert(hash);
+			blocks.push((hash, block_info));
 		}
+		// The sort is stable, blocks with the same hash stay in the order of the blocks.
+		blocks.sort_by_key(|(hash, _)| *hash);
 
 		if seq_matches {
 			// The last block has no following block. Its key is only its own rsum,
 			// which is combined with the rsum of the zero padding after the end of the file.
-			rsum_set.insert(0);
+			rsum_filter.insert(0);
 		}
 
 		BlockIndex {
@@ -90,9 +129,17 @@ impl<'a> BlockIndex<'a> {
 			seq_matches,
 			rsum_mask,
 			block_shift: if block_size == 2048 { 11 } else { 12 },
-			rsum_set,
-			map,
+			rsum_filter,
+			key_filter,
+			blocks,
 		}
+	}
+
+	/// Get the blocks with the given (combined) rsum.
+	fn blocks_with_hash(&self, hash: u32) -> &[(u32, &'a BlockInfo)] {
+		let start = self.blocks.partition_point(|(h, _)| *h < hash);
+		let len = self.blocks[start..].partition_point(|(h, _)| *h == hash);
+		&self.blocks[start..start + len]
 	}
 }
 
@@ -225,41 +272,47 @@ impl<'a> Scanner<'a> {
 			let mut matched = false;
 			let hash = self.rsum & index.rsum_mask;
 			self.stats.rsum_list_lookups += 1;
-			// First look into the rsum_set (fast negative check)
-			if index.rsum_set.contains(&hash) {
+			// First look into the rsum filter (fast negative check)
+			if index.rsum_filter.contains(hash) {
 				let mut key = hash;
 				let mut candidate = true;
 				if index.seq_matches {
 					let next_hash = self.next_rsum & index.rsum_mask;
 					key ^= next_hash << 16;
-					candidate = index.rsum_set.contains(&next_hash);
+					candidate = index.rsum_filter.contains(next_hash);
 				}
-				if candidate {
+				if candidate && index.key_filter.contains(key) {
 					self.stats.rsum_map_lookups += 1;
-					if let Some(by_checksum) = index.map.get(&key) {
+					let candidates = index.blocks_with_hash(key);
+					if !candidates.is_empty() {
 						// Found some blocks which match the rsum of the current window.
 						// Calculate the md4 checksum and reduce it to checksum_bytes.
 						let full_checksum = md4::md4(&data[..block_size]);
 						let checksum = &full_checksum[..index.checksum_bytes];
 						self.stats.checksum_lookups += 1;
-						if let Some(blocks) = by_checksum.get(checksum) {
-							// Found some blocks which also match the reduced md4 of the window.
-							self.stats.checksum_matches += 1;
-							for block_info in blocks {
-								// A file can contain several blocks with matching md4 sums.
-								// Check if block ID was already handled in the instructions.
-								if self.pos + block_info.size as u64 <= file_end
-									&& state.block_ids_found.insert(block_info.block_id)
-								{
-									matched = true;
-									state.patch_instructions.push(PatchInstruction {
-										source: self.source,
-										source_offset: self.pos,
-										target_offset: block_info.offset,
-										size: block_info.size as u64,
-									});
-								}
+						let mut checksum_matched = false;
+						for (_, block_info) in candidates {
+							if &block_info.checksum[..index.checksum_bytes] != checksum {
+								continue;
 							}
+							// Found a block which also matches the reduced md4 of the window.
+							checksum_matched = true;
+							// A file can contain several blocks with matching md4 sums.
+							// Check if block ID was already handled in the instructions.
+							if self.pos + block_info.size as u64 <= file_end
+								&& state.block_ids_found.insert(block_info.block_id)
+							{
+								matched = true;
+								state.patch_instructions.push(PatchInstruction {
+									source: self.source,
+									source_offset: self.pos,
+									target_offset: block_info.offset,
+									size: block_info.size as u64,
+								});
+							}
+						}
+						if checksum_matched {
+							self.stats.checksum_matches += 1;
 						}
 					}
 				}
