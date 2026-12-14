@@ -578,6 +578,18 @@ def test_write_zsync_file(tmp_path: Path, rsum_bytes: int) -> None:
 	shutil.rmtree(tmp_path)
 
 
+def test_write_zsync_file_replaces_existing_file(tmp_path: Path) -> None:
+	zsync_file = tmp_path / "test.zsync"
+	zsync_file.write_text("old content", encoding="utf-8")
+	data_file = tmp_path / "data"
+	data_file.write_bytes(randbytes(5000))
+
+	create_zsync_file(data_file, zsync_file)
+
+	assert read_zsync_file(zsync_file).length == 5000
+	assert sorted(path.name for path in tmp_path.iterdir()) == ["data", "test.zsync"]
+
+
 def test_write_zsync_file_url(tmp_path: Path) -> None:
 	zsync_file = tmp_path / "test.zsync"
 	file_info = ZsyncFileInfo(

@@ -847,13 +847,26 @@ fn rs_create_zsync_info(
 
 fn _write_zsync_file(zsync_file_info: &ZsyncFileInfo, zsync_file_path: PathBuf) -> PyResult<()> {
 	info!("Writing zsync file {:?}", zsync_file_path);
-	if zsync_file_path.is_file() {
-		remove_file(&zsync_file_path)?;
-	}
+	// Write to a temporary file first, a failure must not destroy an existing zsync file.
+	let mut tmp_file_name = zsync_file_path
+		.file_name()
+		.ok_or_else(|| PyValueError::new_err("Invalid zsync file path"))?
+		.to_os_string();
+	tmp_file_name.push(format!(".{}.tmp", std::process::id()));
+	let tmp_file_path = zsync_file_path.with_file_name(tmp_file_name);
 	let file = OpenOptions::new()
 		.create_new(true)
 		.write(true)
-		.open(zsync_file_path)?;
+		.open(&tmp_file_path)?;
+	let result = write_zsync_content(file, zsync_file_info)
+		.and_then(|_| std::fs::rename(&tmp_file_path, &zsync_file_path).map_err(PyErr::from));
+	if result.is_err() {
+		let _ = remove_file(&tmp_file_path);
+	}
+	result
+}
+
+fn write_zsync_content(file: File, zsync_file_info: &ZsyncFileInfo) -> PyResult<()> {
 	let mut file = BufWriter::with_capacity(IO_BUFFER_SIZE, file);
 	file.write_all(format!("zsync: {}\n", zsync_file_info.zsync.trim()).as_bytes())?;
 	if zsync_file_info.producer.trim() != "" {
