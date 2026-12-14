@@ -1160,6 +1160,41 @@ def test_optimize_instructions() -> None:
 	assert optimize_instructions(instructions, min_remote_gap=1) == instructions
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_optimize_instructions_random(tmp_path: Path, seed: int) -> None:
+	def reference(instructions: list[PatchInstruction], min_remote_gap: int) -> list[PatchInstruction]:
+		instructions = sorted(instructions, key=lambda i: i.target_offset)
+		remote: list[PatchInstruction] = []
+		r_insts = [i for i in instructions if i.source == SOURCE_REMOTE]
+		for idx, r_inst in enumerate(r_insts):
+			if idx > 0 and r_inst.source_offset - (r_insts[idx - 1].source_offset + r_insts[idx - 1].size) < min_remote_gap:
+				remote[-1].size += r_inst.source_offset - (r_insts[idx - 1].source_offset + r_insts[idx - 1].size) + r_inst.size
+				continue
+			remote.append(r_inst.copy())
+		local = [
+			i.copy()
+			for i in instructions
+			if i.source != SOURCE_REMOTE
+			and not any(r.target_offset <= i.target_offset and i.target_offset + i.size <= r.target_offset + r.size for r in remote)
+		]
+		return sorted(remote + local, key=lambda i: i.target_offset)
+
+	rnd = Random(seed)
+	remote_data = rnd.randbytes(300_000)
+	local_data = b"".join(remote_data[pos : pos + 2048] if rnd.random() < 0.6 else rnd.randbytes(2048) for pos in range(0, 300_000, 2048))
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(remote_data)
+	local_file = tmp_path / "local"
+	local_file.write_bytes(local_data)
+	instructions = get_patch_instructions(create_zsync_info(remote_file, legacy_mode=False), local_file)
+	assert len(instructions) > 10
+	instructions_copy = [inst.copy() for inst in instructions]
+
+	for min_remote_gap in (1, 2048, 16384, 100_000):
+		assert optimize_instructions(instructions, min_remote_gap) == reference(instructions, min_remote_gap)
+		assert instructions == instructions_copy
+
+
 @pytest.mark.targz_available
 def test_patch_tar(tmp_path: Path) -> None:
 	remote_file = tmp_path / "remote"

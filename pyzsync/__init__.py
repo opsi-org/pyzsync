@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import MutableMapping
 from http.client import HTTPConnection, HTTPSConnection
@@ -476,8 +477,26 @@ def get_patch_instructions(
 
 
 def optimize_instructions(instructions: list[PatchInstruction], min_remote_gap: int = 16384) -> list[PatchInstruction]:
-	instructions.sort(key=lambda i: i.target_offset)
-	r_insts = [i for i in instructions if i.source == SOURCE_REMOTE]
+	"""
+	Reduce the number of remote requests by merging remote instructions with small gaps.
+
+	Local instructions which are completely covered by a merged remote instruction are dropped.
+
+	Parameters
+	----------
+	instructions : list[PatchInstruction]
+		The patch instructions. The list is not modified.
+
+	min_remote_gap : int, default: 16384
+		Remote instructions with a gap smaller than this number of bytes are merged.
+
+	Returns
+	-------
+	list[PatchInstruction]
+		The optimized copies of the instructions, sorted by target offset.
+	"""
+	sorted_instructions = sorted(instructions, key=lambda i: i.target_offset)
+	r_insts = [i for i in sorted_instructions if i.source == SOURCE_REMOTE]
 	remote_instructions: list[PatchInstruction] = []
 	for idx in range(len(r_insts)):
 		if idx > 0:
@@ -487,17 +506,18 @@ def optimize_instructions(instructions: list[PatchInstruction], min_remote_gap: 
 				continue
 		remote_instructions.append(r_insts[idx].copy())
 
+	# Remote instructions do not overlap, so only the last one starting before a local instruction can cover it.
+	remote_starts = [r_inst.target_offset for r_inst in remote_instructions]
 	local_instructions: list[PatchInstruction] = []
-	for l_inst in instructions:
+	for l_inst in sorted_instructions:
 		if l_inst.source == SOURCE_REMOTE:
 			continue
-		needed = True
-		for r_inst in remote_instructions:
-			if l_inst.target_offset >= r_inst.target_offset and l_inst.target_offset + l_inst.size <= r_inst.target_offset + r_inst.size:
-				needed = False
-				break
-		if needed:
-			local_instructions.append(l_inst.copy())
+		idx = bisect_right(remote_starts, l_inst.target_offset) - 1
+		if idx >= 0:
+			r_inst = remote_instructions[idx]
+			if l_inst.target_offset + l_inst.size <= r_inst.target_offset + r_inst.size:
+				continue
+		local_instructions.append(l_inst.copy())
 
 	return sorted(remote_instructions + local_instructions, key=lambda i: i.target_offset)
 
