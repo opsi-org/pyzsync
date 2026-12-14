@@ -611,7 +611,7 @@ fn scan_file(
 #[pyfunction]
 fn rs_get_patch_instructions(
 	py: Python<'_>,
-	zsync_file_info: ZsyncFileInfo,
+	zsync_file_info: PyRef<'_, ZsyncFileInfo>,
 	file_paths: Vec<PathBuf>,
 	progress_callback: Py<PyAny>,
 ) -> PyResult<Vec<PatchInstruction>> {
@@ -880,7 +880,7 @@ fn rs_create_zsync_info(
 	Ok(zsync_file_info)
 }
 
-fn _write_zsync_file(zsync_file_info: ZsyncFileInfo, zsync_file_path: PathBuf) -> PyResult<()> {
+fn _write_zsync_file(zsync_file_info: &ZsyncFileInfo, zsync_file_path: PathBuf) -> PyResult<()> {
 	info!("Writing zsync file {:?}", zsync_file_path);
 	if zsync_file_path.is_file() {
 		remove_file(&zsync_file_path)?;
@@ -911,7 +911,7 @@ fn _write_zsync_file(zsync_file_info: ZsyncFileInfo, zsync_file_path: PathBuf) -
 		file.write_all(format!("SHA-256: {}\n", hex::encode(zsync_file_info.sha256)).as_bytes())?;
 	}
 	file.write_all(b"\n")?;
-	for block_info in zsync_file_info.block_info {
+	for block_info in &zsync_file_info.block_info {
 		// Write trailing rsum_bytes of the rsum
 		let buf: [u8; 4] = [
 			((block_info.rsum >> 24) & 0xff) as u8,
@@ -938,13 +938,16 @@ fn rs_create_zsync_file(
 	progress_callback: Py<PyAny>,
 ) -> PyResult<()> {
 	let zsync_file_info = _create_zsync_info(py, file_path, legacy_mode, progress_callback)?;
-	_write_zsync_file(zsync_file_info, zsync_file_path)?;
+	_write_zsync_file(&zsync_file_info, zsync_file_path)?;
 	Ok(())
 }
 
 #[pyfunction]
-fn rs_write_zsync_file(zsync_file_info: ZsyncFileInfo, zsync_file_path: PathBuf) -> PyResult<()> {
-	_write_zsync_file(zsync_file_info, zsync_file_path)?;
+fn rs_write_zsync_file(
+	zsync_file_info: PyRef<'_, ZsyncFileInfo>,
+	zsync_file_path: PathBuf,
+) -> PyResult<()> {
+	_write_zsync_file(&zsync_file_info, zsync_file_path)?;
 	Ok(())
 }
 
