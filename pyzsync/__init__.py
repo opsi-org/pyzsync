@@ -531,10 +531,11 @@ def patch_file(
 
 	timestamp_millis = int(1000 * time.time())
 	tmp_file = output_file.with_name(f"{output_file.name}.zsync-tmp-{timestamp_millis}").absolute()
-	for idx, file in enumerate(files):
-		files[idx] = file.absolute()
-		if files[idx] == tmp_file:
-			raise ValueError(f"Invalid filename {files[idx]}")
+	# Do not modify the list of the caller
+	files = [file.absolute() for file in files]
+	for file in files:
+		if file == tmp_file:
+			raise ValueError(f"Invalid filename {file}")
 
 	instructions_by_source = defaultdict(list)
 	for inst in instructions:

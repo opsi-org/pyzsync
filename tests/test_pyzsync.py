@@ -884,6 +884,21 @@ def test_patch_file_replaces_output_atomically(tmp_path: Path, monkeypatch: pyte
 	assert output_file.read_bytes() == b"new data"
 
 
+def test_patch_file_does_not_modify_files_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	monkeypatch.chdir(tmp_path)
+	local_file = Path("local")
+	local_file.write_bytes(b"data")
+	files = [local_file]
+	instructions = [PatchInstruction(source=0, source_offset=0, target_offset=0, size=4)]
+
+	def patcher_factory(instructions: list[PatchInstruction], target_file: BinaryIO) -> Patcher:
+		raise AssertionError("No remote instructions expected")
+
+	patch_file(files, instructions, patcher_factory, output_file=Path("output"), delete_files=False)
+	assert files == [Path("local")]
+	assert Path("output").read_bytes() == b"data"
+
+
 def test_patch_file_local(tmp_path: Path) -> None:
 	remote_file = tmp_path / "remote"
 	remote_zsync_file = tmp_path / "remote.zsync"
