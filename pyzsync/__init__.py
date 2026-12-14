@@ -532,19 +532,59 @@ def patch_file(
 	output_file: Path | None = None,
 	delete_files: bool = True,
 	return_hash: Literal["sha1", "sha256"] | None = "sha1",
+	expected_hash: bytes | None = None,
 ) -> bytes:
 	"""
-	Patches file by given instructions.
-	Remote instructions are fetched via fetch_function.
+	Patch a file by the given instructions.
 
-	:param files: A local file or a list of local files to read the supplied local instructions from.
-	:param instructions: List of patch instructions.
-	:param patcher_factory: A function that must return a Patcher object.
-	:param output_file: Output file. If `None` first supplied file will be used as output file.
-	:param delete_files: Delete supplied extra files after patching.
-	:param return_hash: Type of hash to return. If `None` no hash will be returned.
-	:return: Hash of patched file.
+	The patched data is written to a temporary file which replaces the output file after it was verified.
+
+	Parameters
+	----------
+	files : Path | list[Path]
+		A local file or a list of local files to read the supplied local instructions from.
+
+	instructions : list[PatchInstruction]
+		List of patch instructions.
+
+	patcher_factory : Callable
+		A function that must return a Patcher object.
+
+	output_file : Path, optional
+		Output file. If None, the first supplied file will be used as output file.
+
+	delete_files : bool, default: True
+		Delete supplied extra files after patching.
+
+	return_hash : Literal["sha1", "sha256"], optional, default: "sha1"
+		Type of hash to return. If None, no hash will be returned.
+
+	expected_hash : bytes, optional
+		The expected SHA-1 (20 bytes) or SHA-256 (32 bytes) digest of the patched file.
+		If the digest of the patched file differs, the output file is left untouched.
+
+	Returns
+	-------
+	bytes
+		The hash of the patched file or empty bytes if `return_hash` is None.
+
+	Raises
+	------
+	ValueError
+		If `expected_hash` is neither a SHA-1 nor a SHA-256 digest.
+
+	RuntimeError
+		If the hash of the patched file does not match `expected_hash`.
 	"""
+	expected_hash_type: Literal["sha1", "sha256"] | None = None
+	if expected_hash is not None:
+		if len(expected_hash) == hashlib.sha1().digest_size:
+			expected_hash_type = "sha1"
+		elif len(expected_hash) == hashlib.sha256().digest_size:
+			expected_hash_type = "sha256"
+		else:
+			raise ValueError(f"Invalid expected hash, a SHA-1 or SHA-256 digest is required: {expected_hash.hex()}")
+
 	if not isinstance(files, list):
 		files = [files]
 
@@ -574,6 +614,20 @@ def patch_file(
 			patcher.run()
 	logger.debug("Temp file '%s' patching completed", tmp_file)
 
+	hashes = {hash_type: hashlib.new(hash_type) for hash_type in (return_hash, expected_hash_type) if hash_type}
+	if hashes:
+		logger.debug("Calculating %s hash digests of temp file '%s'", ", ".join(hashes), tmp_file)
+		with open(tmp_file, "rb") as fht:
+			while data := fht.read(1024 * 1024):
+				for _hash in hashes.values():
+					_hash.update(data)
+
+	if expected_hash is not None and expected_hash_type:
+		digest = hashes[expected_hash_type].digest()
+		if digest != expected_hash:
+			tmp_file.unlink(missing_ok=True)
+			raise RuntimeError(f"{expected_hash_type.upper()} mismatch: {digest.hex()} != {expected_hash.hex()}")
+
 	logger.debug("Moving temp file '%s' to output file '%s'", tmp_file, output_file)
 	# Replace atomically, the output file must never be missing
 	tmp_file.replace(output_file)
@@ -586,10 +640,4 @@ def patch_file(
 
 	if not return_hash:
 		return b""
-
-	logger.debug("Calculating %r hash digest of output file '%s'", return_hash, output_file)
-	_hash = hashlib.new(return_hash)
-	with open(output_file, "rb") as fht:
-		while data := fht.read(65536):
-			_hash.update(data)
-	return _hash.digest()
+	return hashes[return_hash].digest()

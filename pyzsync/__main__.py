@@ -122,11 +122,11 @@ def zsync(url: str, *, files: Optional[list[Path]] = None, username: Optional[st
 		patcher.register_progress_listener(PrintingProgressListener())
 		return patcher
 
-	sha1 = patch_file(local_files, instructions, patcher_factory=patcher_factory, return_hash="sha1")
-	if ratio != 0:
-		print("")
-	if sha1 != zsync_info.sha1:
-		raise RuntimeError(f"SHA1 mismatch: {sha1.hex()} != {zsync_info.sha1.hex()}")
+	try:
+		patch_file(local_files, instructions, patcher_factory=patcher_factory, return_hash=None, expected_hash=zsync_info.sha1)
+	finally:
+		if ratio != 0:
+			print("")
 
 	print(f"Successfully created {local_files[0]} (reduction: {100 - ratio:.2f} %)")
 

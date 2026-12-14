@@ -874,6 +874,37 @@ def test_http_patcher_does_not_modify_headers() -> None:
 		assert dict(headers.items()) == {"X-Test": "1"}
 
 
+def test_patch_file_expected_hash(tmp_path: Path) -> None:
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(b"new data")
+	output_file = tmp_path / "output"
+	output_file.write_bytes(b"old")
+	instructions = [PatchInstruction(source=SOURCE_REMOTE, source_offset=0, target_offset=0, size=8)]
+
+	def patcher_factory(instructions: list[PatchInstruction], target_file: BinaryIO) -> Patcher:
+		return FilePatcher(instructions, target_file, remote_file)
+
+	with pytest.raises(ValueError, match="Invalid expected hash"):
+		patch_file(output_file, instructions, patcher_factory, expected_hash=b"short")
+
+	# A mismatch leaves the output file untouched and removes the temp file
+	with pytest.raises(RuntimeError, match="SHA1 mismatch"):
+		patch_file(output_file, instructions, patcher_factory, expected_hash=hashlib.sha1(b"other").digest())
+	with pytest.raises(RuntimeError, match="SHA256 mismatch"):
+		patch_file(output_file, instructions, patcher_factory, expected_hash=hashlib.sha256(b"other").digest())
+	assert output_file.read_bytes() == b"old"
+	assert sorted(path.name for path in tmp_path.iterdir()) == ["output", "remote"]
+
+	# The expected hash and the returned hash may use different algorithms
+	digest = patch_file(output_file, instructions, patcher_factory, return_hash="sha1", expected_hash=hashlib.sha256(b"new data").digest())
+	assert digest == hashlib.sha1(b"new data").digest()
+	assert output_file.read_bytes() == b"new data"
+
+	output_file.write_bytes(b"old")
+	assert patch_file(output_file, instructions, patcher_factory, return_hash=None, expected_hash=hashlib.sha1(b"new data").digest()) == b""
+	assert output_file.read_bytes() == b"new data"
+
+
 def test_patch_file_replaces_output_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 	output_file = tmp_path / "output"
 	output_file.write_bytes(b"old")
