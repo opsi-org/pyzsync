@@ -38,9 +38,13 @@ const SIGNAL_CHECK_INTERVAL: u64 = 64 * 1024;
 #[derive(Debug, Clone)]
 #[pyclass(from_py_object)]
 struct BlockInfo {
+	#[pyo3(get)]
 	block_id: u64,
+	#[pyo3(get)]
 	offset: u64,
+	#[pyo3(get)]
 	size: u16,
+	#[pyo3(get)]
 	rsum: u32,
 	checksum: [u8; CHECKSUM_SIZE],
 }
@@ -64,22 +68,6 @@ impl BlockInfo {
 		}
 	}
 	#[getter]
-	fn block_id(&self) -> PyResult<u64> {
-		Ok(self.block_id)
-	}
-	#[getter]
-	fn offset(&self) -> PyResult<u64> {
-		Ok(self.offset)
-	}
-	#[getter]
-	fn size(&self) -> PyResult<u16> {
-		Ok(self.size)
-	}
-	#[getter]
-	fn rsum(&self) -> PyResult<u32> {
-		Ok(self.rsum)
-	}
-	#[getter]
 	fn checksum(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
 		Ok(PyBytes::new(py, &self.checksum).into_any().unbind())
 	}
@@ -88,18 +76,29 @@ impl BlockInfo {
 #[derive(Debug, Clone)]
 #[pyclass(from_py_object)]
 struct ZsyncFileInfo {
+	#[pyo3(get)]
 	zsync: String,
+	#[pyo3(get)]
 	producer: String,
+	#[pyo3(get)]
 	filename: String,
+	#[pyo3(get)]
 	url: String,
 	sha1: [u8; 20],
 	sha256: [u8; 32],
+	#[pyo3(get)]
 	mtime: DateTime<Utc>,
+	#[pyo3(get)]
 	length: u64,
+	#[pyo3(get)]
 	block_size: u32,
+	#[pyo3(get, set)]
 	seq_matches: u8,
+	#[pyo3(get)]
 	rsum_bytes: u8,
+	#[pyo3(get)]
 	checksum_bytes: u8,
+	#[pyo3(get)]
 	block_info: Vec<BlockInfo>,
 }
 
@@ -139,22 +138,6 @@ impl ZsyncFileInfo {
 		}
 	}
 	#[getter]
-	fn zsync(&self) -> PyResult<String> {
-		Ok(self.zsync.clone())
-	}
-	#[getter]
-	fn producer(&self) -> PyResult<String> {
-		Ok(self.producer.clone())
-	}
-	#[getter]
-	fn filename(&self) -> PyResult<String> {
-		Ok(self.filename.clone())
-	}
-	#[getter]
-	fn url(&self) -> PyResult<String> {
-		Ok(self.url.clone())
-	}
-	#[getter]
 	fn sha1(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
 		Ok(PyBytes::new(py, &self.sha1).into_any().unbind())
 	}
@@ -162,47 +145,18 @@ impl ZsyncFileInfo {
 	fn sha256(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
 		Ok(PyBytes::new(py, &self.sha256).into_any().unbind())
 	}
-	#[getter]
-	fn mtime(&self) -> PyResult<DateTime<Utc>> {
-		Ok(self.mtime)
-	}
-	#[getter]
-	fn length(&self) -> PyResult<u64> {
-		Ok(self.length)
-	}
-	#[getter]
-	fn block_size(&self) -> PyResult<u32> {
-		Ok(self.block_size)
-	}
-	#[getter]
-	fn get_seq_matches(&self) -> PyResult<u8> {
-		Ok(self.seq_matches)
-	}
-	#[setter]
-	fn set_seq_matches(&mut self, value: u8) -> PyResult<()> {
-		self.seq_matches = value;
-		Ok(())
-	}
-	#[getter]
-	fn rsum_bytes(&self) -> PyResult<u8> {
-		Ok(self.rsum_bytes)
-	}
-	#[getter]
-	fn checksum_bytes(&self) -> PyResult<u8> {
-		Ok(self.checksum_bytes)
-	}
-	#[getter]
-	fn block_info(&self) -> PyResult<Vec<BlockInfo>> {
-		Ok(self.block_info.clone())
-	}
 }
 
 #[derive(Debug, Clone)]
 #[pyclass(from_py_object)]
 struct PatchInstruction {
+	#[pyo3(get, set)]
 	source: i8,
+	#[pyo3(get, set)]
 	source_offset: u64,
+	#[pyo3(get, set)]
 	target_offset: u64,
+	#[pyo3(get, set)]
 	size: u64,
 }
 
@@ -216,43 +170,6 @@ impl PatchInstruction {
 			target_offset,
 			size,
 		}
-	}
-	#[getter]
-	fn source(&self) -> PyResult<i8> {
-		Ok(self.source)
-	}
-	#[getter]
-	fn source_offset(&self) -> PyResult<u64> {
-		Ok(self.source_offset)
-	}
-	#[getter]
-	fn target_offset(&self) -> PyResult<u64> {
-		Ok(self.target_offset)
-	}
-	#[getter]
-	fn size(&self) -> PyResult<u64> {
-		Ok(self.size)
-	}
-
-	#[setter]
-	fn set_source(&mut self, value: i8) -> PyResult<()> {
-		self.source = value;
-		Ok(())
-	}
-	#[setter]
-	fn set_source_offset(&mut self, value: u64) -> PyResult<()> {
-		self.source_offset = value;
-		Ok(())
-	}
-	#[setter]
-	fn set_target_offset(&mut self, value: u64) -> PyResult<()> {
-		self.target_offset = value;
-		Ok(())
-	}
-	#[setter]
-	fn set_size(&mut self, value: u64) -> PyResult<()> {
-		self.size = value;
-		Ok(())
 	}
 
 	fn __repr__(&self) -> String {
