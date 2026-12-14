@@ -379,7 +379,8 @@ def test_get_patch_instructions(tmp_path: Path) -> None:
 		positions.append((pos, total))
 
 	instructions = get_patch_instructions(info, local_file, progress_callback=progress_callback)
-	assert positions == [(0, 9009), (2048, 9009), (4096, 9009), (6144, 9009), (8192, 9009), (9009, 9009)]
+	# The local file is identical to the remote file and is not scanned
+	assert positions == [(0, 9009), (9009, 9009)]
 
 	def progress_callback_abort(pos: int, total: int) -> bool:
 		return pos > 0
@@ -1393,6 +1394,34 @@ def test_patch_file_random_edits(tmp_path: Path, seed: int) -> None:
 	sha1 = patch_file(local_file, instructions, patcher_factory, output_file=output_file, delete_files=False)
 	assert output_file.read_bytes() == remote_data
 	assert sha1 == zsync_info.sha1
+
+
+def test_get_patch_instructions_identical_file_with_callback(tmp_path: Path) -> None:
+	local_file = tmp_path / "local"
+	local_file.write_bytes(randbytes(10_000))
+	zsync_info = make_zsync_file_info(local_file)
+	positions: list[tuple[int, int]] = []
+
+	instructions = get_patch_instructions(zsync_info, local_file, progress_callback=lambda pos, total: positions.append((pos, total)))
+
+	assert instructions == [PatchInstruction(source=0, source_offset=0, target_offset=0, size=10_000)]
+	assert positions == [(0, 10_000), (10_000, 10_000)]
+
+
+def test_get_patch_instructions_progress_callback_positions(tmp_path: Path) -> None:
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(randbytes(300_000))
+	local_file = tmp_path / "local"
+	local_file.write_bytes(randbytes(200_000))
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+	positions: list[tuple[int, int]] = []
+
+	get_patch_instructions(zsync_info, local_file, progress_callback=lambda pos, total: positions.append((pos, total)))
+
+	assert positions[0] == (0, 200_000)
+	assert positions[-1] == (200_000, 200_000)
+	assert positions == sorted(positions)
+	assert len(positions) > 50
 
 
 def test_get_patch_instructions_releases_gil(tmp_path: Path) -> None:

@@ -686,10 +686,12 @@ fn rs_get_patch_instructions(
 		if file_size == 0 {
 			continue;
 		}
-		if progress_callback.is_none(py)
-			&& file_size == zsync_file_info.length
-			&& _sha1_file(file_path)? == zsync_file_info.sha1
+		if file_size == zsync_file_info.length
+			&& py.detach(|| _sha1_file(file_path))? == zsync_file_info.sha1
 		{
+			// The file is identical to the remote file, there is no need to scan it.
+			call_progress_callback(py, &progress_callback, 0, file_size)?;
+			call_progress_callback(py, &progress_callback, file_size, file_size)?;
 			return Ok(vec![PatchInstruction {
 				source,
 				source_offset: 0,
