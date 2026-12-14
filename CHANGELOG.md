@@ -4,7 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-14
+### Added
+- Add parameter `expected_hash` to `patch_file` to verify the patched file before it replaces the output file
+
 ### Changed
 - Speed up the search for matching blocks in local files (rolling window over a read buffer, bit filters for the block lookup)
 - Release the GIL while scanning, hashing and calculating checksums
@@ -15,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The progress callback of `get_patch_instructions` reports the position in the file and the file size
 - `optimize_instructions` no longer sorts the passed list in place
 - Write zsync files atomically
+- Calculate the SHA-1 and SHA-256 of a file only if they are needed
 
 ### Fixed
 - Fix corrupted data if a multipart boundary is split across chunks in `HTTPPatcher`
@@ -28,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Calculate the transfer rate since the last progress update
 - Validate the block size when reading a zsync file
 - Replace the output file of `patch_file` atomically and do not modify the passed lists and headers
+- Support zsync URLs with a query string and without Content-Length in the CLI
 
 ## [1.5.5] - 2026-09-24
 ### Added
