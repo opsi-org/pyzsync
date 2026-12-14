@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from http.server import HTTPServer
 from io import BufferedReader, BytesIO
 from pathlib import Path
-from random import randbytes
+from random import Random, randbytes
 from socketserver import ThreadingMixIn
 from statistics import mean
 from subprocess import run
@@ -381,7 +381,7 @@ def test_get_patch_instructions(tmp_path: Path) -> None:
 		positions.append((pos, total))
 
 	instructions = get_patch_instructions(info, local_file, progress_callback=progress_callback)
-	assert positions == [(0, 13105), (4096, 13105), (6144, 13105), (8192, 13105), (10240, 13105), (13105, 13105)]
+	assert positions == [(0, 9009), (2048, 9009), (4096, 9009), (6144, 9009), (8192, 9009), (9009, 9009)]
 
 	def progress_callback_abort(pos: int, total: int) -> bool:
 		return pos > 0
@@ -1368,6 +1368,35 @@ def test_get_patch_instructions_last_block_with_seq_matches(tmp_path: Path) -> N
 	local_data = bytes([remote_data[0] ^ 0xFF]) + remote_data[1:]
 	instructions = get_instructions_for_data(tmp_path, remote_data, local_data)
 	assert sum(inst.size for inst in instructions if inst.source == 0) == 2048 + 500
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_patch_file_random_edits(tmp_path: Path, seed: int) -> None:
+	rnd = Random(seed)
+	remote_data = rnd.randbytes(rnd.choice((0, 1, 2047, 2048, 2049, 5000, 20_000, 70_000)))
+	local_data = bytearray(remote_data)
+	for _ in range(rnd.randint(0, 6)):
+		pos = rnd.randint(0, len(local_data))
+		if rnd.random() < 0.5:
+			local_data[pos:pos] = rnd.randbytes(rnd.randint(1, 3000))
+		else:
+			del local_data[pos : pos + rnd.randint(1, 3000)]
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(remote_data)
+	local_file = tmp_path / "local"
+	local_file.write_bytes(bytes(local_data))
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+
+	instructions = get_patch_instructions(zsync_info, local_file)
+	assert sum(inst.size for inst in instructions) == len(remote_data)
+
+	def patcher_factory(instructions: list[PatchInstruction], target_file: BinaryIO) -> Patcher:
+		return FilePatcher(instructions, target_file, remote_file)
+
+	output_file = tmp_path / "output"
+	sha1 = patch_file(local_file, instructions, patcher_factory, output_file=output_file, delete_files=False)
+	assert output_file.read_bytes() == remote_data
+	assert sha1 == zsync_info.sha1
 
 
 def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:

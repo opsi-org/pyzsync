@@ -13,13 +13,15 @@ use pyo3::types::{PyBytes, PyModule};
 use pyo3::{wrap_pyfunction, Bound, IntoPyObjectExt, Py};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
-use std::collections::{BTreeMap, HashSet};
 use std::fs::{remove_file, File, OpenOptions};
 use std::io::{prelude::*, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod md4;
+mod scan;
+
+use scan::{BlockIndex, MatchState, Scanner};
 
 const RSUM_SIZE: usize = 4;
 const CHECKSUM_SIZE: usize = 16;
@@ -28,6 +30,8 @@ const PYZSYNC_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRODUCER_NAME: &str = "pyzsync";
 const SOURCE_REMOTE: i8 = -1;
 const IO_BUFFER_SIZE: usize = 1024 * 1024;
+// Interval (in bytes) of the local file scan in which pending Python signals are processed
+const SIGNAL_CHECK_INTERVAL: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
 #[pyclass(from_py_object)]
@@ -327,24 +331,29 @@ fn rs_md4(block: &Bound<'_, PyBytes>, num_bytes: u8, py: Python<'_>) -> PyResult
 	Ok(PyBytes::new(py, &res).into_any().unbind())
 }
 
+/// Calculate the rsum of a block (all 4 bytes)
+fn rsum_of(block: &[u8]) -> u32 {
+	let mut a: u16 = 0;
+	let mut b: u16 = 0;
+	let mut rlen = block.len() as u16;
+	for &byte in block {
+		let c = u16::from(byte);
+		a = a.wrapping_add(c);
+		b = b.wrapping_add(rlen.wrapping_mul(c));
+		rlen = rlen.wrapping_sub(1);
+	}
+	((a as u32) << 16) + b as u32
+}
+
 /// Get the rsum of a block
-fn _rsum_part(block: &[u8], num_bytes: u8, offset: usize, len: usize) -> Result<u32, PyErr> {
+fn _rsum(block: &[u8], num_bytes: u8) -> Result<u32, PyErr> {
 	if num_bytes == 0 || num_bytes > RSUM_SIZE as u8 {
 		return Err(PyValueError::new_err(format!(
 			"Invalid value for num_bytes: {}",
 			num_bytes
 		)));
 	}
-	let mut a: u16 = 0;
-	let mut b: u16 = 0;
-	let mut rlen = len as u16;
-	for &byte in &block[offset..offset + len] {
-		let c = u16::from(byte);
-		a = a.wrapping_add(c);
-		b = b.wrapping_add(rlen.wrapping_mul(c));
-		rlen = rlen.wrapping_sub(1);
-	}
-	let mut res: u32 = ((a as u32) << 16) + b as u32;
+	let mut res = rsum_of(block);
 	if num_bytes < 4 {
 		let mask = 0xffffffff >> (8 * (RSUM_SIZE as u8 - num_bytes));
 		res &= mask;
@@ -352,14 +361,24 @@ fn _rsum_part(block: &[u8], num_bytes: u8, offset: usize, len: usize) -> Result<
 	Ok(res)
 }
 
-fn _rsum(block: &[u8], num_bytes: u8) -> Result<u32, PyErr> {
-	_rsum_part(block, num_bytes, 0, block.len())
-}
-
 #[pyfunction]
 fn rs_rsum(block: &Bound<'_, PyBytes>, num_bytes: u8) -> PyResult<u32> {
 	let res = _rsum(block.as_bytes(), num_bytes)?;
 	Ok(res)
+}
+
+/// Update the rsum of a window of `1 << block_shift` bytes after moving it by one byte
+#[inline(always)]
+fn roll_rsum(rsum: u32, old_char: u8, new_char: u8, block_shift: u32) -> u32 {
+	let old_char_u16 = u16::from(old_char);
+	let new_char_u16 = u16::from(new_char);
+	let mut a: u16 = ((rsum & 0xffff0000) >> 16) as u16;
+	let mut b: u16 = rsum as u16;
+	a = a.wrapping_add(new_char_u16).wrapping_sub(old_char_u16);
+	b = b
+		.wrapping_add(a)
+		.wrapping_sub(old_char_u16.wrapping_shl(block_shift));
+	((a as u32) << 16) + b as u32
 }
 
 fn _update_rsum(rsum: u32, old_char: u8, new_char: u8, block_size: u16) -> PyResult<u32> {
@@ -371,16 +390,7 @@ fn _update_rsum(rsum: u32, old_char: u8, new_char: u8, block_size: u16) -> PyRes
 	}
 	// 1 << block_shift = block_size
 	let block_shift = if block_size == 2048 { 11 } else { 12 };
-	let old_char_u16 = u16::from(old_char);
-	let new_char_u16 = u16::from(new_char);
-	let mut a: u16 = ((rsum & 0xffff0000) >> 16) as u16;
-	let mut b: u16 = rsum as u16;
-	a = a.wrapping_add(new_char_u16).wrapping_sub(old_char_u16);
-	b = b
-		.wrapping_add(a)
-		.wrapping_sub(old_char_u16.wrapping_shl(block_shift));
-	let res: u32 = ((a as u32) << 16) + b as u32;
-	Ok(res)
+	Ok(roll_rsum(rsum, old_char, new_char, block_shift))
 }
 
 #[pyfunction]
@@ -536,6 +546,67 @@ fn _sha1_file(file_path: &Path) -> PyResult<[u8; 20]> {
 	Ok(sha1.finalize().into())
 }
 
+/// Search the blocks of the index in a local file.
+/// The progress callback is called with the position in the file and the file size.
+fn scan_file(
+	py: Python<'_>,
+	index: &BlockIndex<'_>,
+	state: &mut MatchState,
+	file: File,
+	file_size: u64,
+	source: i8,
+	progress_callback: &Py<PyAny>,
+) -> PyResult<()> {
+	let mut scanner = Scanner::new(index, file, file_size, source);
+	let start_time = Instant::now();
+	let mut next_percent_pos: u64 = 0;
+	while !scanner.is_finished(state) {
+		let pos = scanner.pos();
+		if pos >= next_percent_pos {
+			let reported_pos = pos.min(file_size);
+			let percent = reported_pos * 100 / file_size;
+			let stats = &scanner.stats;
+			info!(
+				"{}/{} | {} % | {} ms | {} > {} > {} > {}",
+				reported_pos,
+				file_size,
+				percent,
+				start_time.elapsed().as_millis(),
+				stats.rsum_list_lookups,
+				stats.rsum_map_lookups,
+				stats.checksum_lookups,
+				stats.checksum_matches
+			);
+			call_progress_callback(py, progress_callback, reported_pos, file_size)?;
+			next_percent_pos = ((percent + 1) * file_size).div_ceil(100);
+		}
+		// Let the Python interpreter a chance to process signals
+		py.check_signals()?;
+		let limit = next_percent_pos.min(pos + SIGNAL_CHECK_INTERVAL);
+		scanner.advance(state, limit)?;
+	}
+	call_progress_callback(py, progress_callback, file_size, file_size)?;
+
+	let stats = &scanner.stats;
+	let mut rsum_efficiency = 1.0;
+	if stats.rsum_map_lookups > 0 {
+		rsum_efficiency = 1.0
+			- ((stats.checksum_lookups as f64 - stats.checksum_matches as f64)
+				/ stats.rsum_map_lookups as f64);
+	}
+	debug!(
+		"Statistics: duration={} ms, rsum_list_lookups={}, rsum_map_lookups={}, checksum_lookups={}, checksum_matches={}, rsum_efficiency={:.3} %",
+		start_time.elapsed().as_millis(), stats.rsum_list_lookups, stats.rsum_map_lookups, stats.checksum_lookups, stats.checksum_matches, rsum_efficiency * 100.0
+	);
+	if rsum_efficiency < 0.4 {
+		warn!(
+			"Inefficient rsum (rsum_list_lookups={}, rsum_map_lookups={}, checksum_lookups={}, checksum_matches={}, rsum_efficiency={:.3} %)",
+			stats.rsum_list_lookups, stats.rsum_map_lookups, stats.checksum_lookups, stats.checksum_matches, rsum_efficiency * 100.0
+		);
+	}
+	Ok(())
+}
+
 #[pyfunction]
 fn rs_get_patch_instructions(
 	py: Python<'_>,
@@ -576,48 +647,8 @@ fn rs_get_patch_instructions(
 		)));
 	}
 
-	// There are 2 ** (rsum_bytes * 8) possible rsum hashes.
-	let rsum_bits = zsync_file_info.rsum_bytes * 8;
-	let rsum_mask: u32 = if rsum_bits == 32 {
-		u32::MAX
-	} else {
-		(1u32 << rsum_bits) - 1
-	};
-
-	// The rsum_set is used for fast negative checking.
-	// If the set does not contain <rsum>,
-	// the hash does not exist in the block info.
-	let mut rsum_set: HashSet<u32> = HashSet::new();
-
-	// Arrange all blocks from the zsync file info in a map:
-	// <block-rsum> => <block-md4> => <list of matching blocks>
-	let mut map = BTreeMap::new();
-	let mut sum_block_size: u64 = 0;
-
-	for idx in 0..zsync_file_info.block_info.len() {
-		let block_info = &zsync_file_info.block_info[idx];
-		let mut hash = block_info.rsum & rsum_mask;
-
-		rsum_set.insert(hash);
-		if seq_matches && idx + 1 < zsync_file_info.block_info.len() {
-			// Combine rsum and rsum of following block
-			let next_block_info = &zsync_file_info.block_info[idx + 1];
-			hash ^= (next_block_info.rsum & rsum_mask) << 16;
-		}
-
-		sum_block_size += block_info.size as u64;
-		let checksum = &block_info.checksum[0..checksum_bytes];
-		let map2 = map.entry(hash).or_insert(BTreeMap::new());
-		let blocks = map2.entry(checksum).or_insert(Vec::new());
-		blocks.push(block_info);
-	}
-
-	if seq_matches {
-		// The last block has no following block. Its key is only its own rsum,
-		// which is combined with the rsum of the zero padding after the end of the file.
-		rsum_set.insert(0);
-	}
-
+	let block_infos = zsync_file_info.block_info.as_slice();
+	let sum_block_size: u64 = block_infos.iter().map(|block| block.size as u64).sum();
 	if sum_block_size != zsync_file_info.length {
 		return Err(PyValueError::new_err(format!(
 			"Sum of block sizes {} does not match file info length {}",
@@ -625,16 +656,18 @@ fn rs_get_patch_instructions(
 		)));
 	}
 
-	let mut patch_instructions: Vec<PatchInstruction> = Vec::new();
-	let mut block_ids_found: HashSet<u64> = HashSet::new();
-	let block_count = zsync_file_info.block_info.len();
-	let mut rsum_list_lookups: u64 = 0;
-	let mut rsum_map_lookups: u64 = 0;
-	let mut checksum_lookups: u64 = 0;
-	let mut checksum_matches: u64 = 0;
+	let index = BlockIndex::new(
+		block_infos,
+		block_size,
+		zsync_file_info.rsum_bytes,
+		checksum_bytes,
+		seq_matches,
+	);
+	let block_count = block_infos.len();
+	let mut state = MatchState::default();
 
 	for (file_id, file_path) in file_paths.iter().enumerate() {
-		if block_ids_found.len() == block_count {
+		if state.block_ids_found.len() == block_count {
 			break;
 		}
 
@@ -648,8 +681,7 @@ fn rs_get_patch_instructions(
 			continue;
 		}
 		let file = File::open(file_path)?;
-		let metadata = file.metadata()?;
-		let file_size = metadata.len();
+		let file_size = file.metadata()?.len();
 		if file_size == 0 {
 			continue;
 		}
@@ -664,164 +696,19 @@ fn rs_get_patch_instructions(
 				size: zsync_file_info.length,
 			}]);
 		}
-		let reader = BufReader::new(file);
-		let mut read_it = reader.bytes();
-		let buffer_size = block_size * 2;
-		let mut buf: Vec<u8> = Vec::with_capacity(buffer_size);
-		let mut pos = 0;
-		// The window must be moved over every start offset of the file.
-		let end_pos: u64 = file_size + buffer_size as u64;
-		let mut percent: u8 = 0;
-		let mut rsum = 0;
-		let mut next_rsum = 0;
-		let mut added_char = 0u8;
-		let mut removed_char = 0u8;
-		let start_time = Instant::now();
-		// Continuously fill a buffer with bytes from the file and update the rsum.
-		// If current rsum is found in map, also check md4.
-		// Add matches to patch_instructions.
-		loop {
-			if block_ids_found.len() == block_count {
-				call_progress_callback(py, &progress_callback, end_pos, end_pos)?;
-				break;
-			}
-
-			let new_percent: u8 = ((pos as f64 / end_pos as f64) * 100.0) as u8;
-			if new_percent != percent || pos == 0 || pos >= end_pos {
-				percent = new_percent;
-				let duration = start_time.elapsed().as_millis();
-				info!(
-					"{}/{} | {} % | {} ms | {} > {} > {} > {}",
-					pos,
-					end_pos,
-					percent,
-					duration,
-					rsum_list_lookups,
-					rsum_map_lookups,
-					checksum_lookups,
-					checksum_matches
-				);
-				call_progress_callback(py, &progress_callback, pos, end_pos)?;
-			}
-
-			if pos >= end_pos {
-				break;
-			}
-			// Let the Python interpreter a chance to process signals
-			py.check_signals()?;
-
-			// Fill the buffer with chars until the block size is reached.
-			let add_chars = buffer_size - buf.len();
-			while buf.len() < buffer_size {
-				let _byte = read_it.next();
-				if _byte.is_none() {
-					// End of file, fill buffer with zeroes
-					added_char = 0u8;
-					buf.push(added_char);
-				} else {
-					added_char = _byte.unwrap().unwrap();
-					buf.push(added_char);
-				}
-				pos += 1;
-			}
-
-			if add_chars == 1 {
-				// Only one char added, update the rolling checksum
-				let char = buf[block_size - 1];
-				rsum = _update_rsum(rsum, removed_char, char, block_size as u16)?;
-				if seq_matches {
-					next_rsum = _update_rsum(next_rsum, char, added_char, block_size as u16)?;
-				}
-			} else {
-				// More than one char added to buffer, calculate new rsum
-				if next_rsum == 0 || add_chars != block_size {
-					// Exactly one block size added, reuse next rsum
-					rsum = _rsum_part(&buf, RSUM_SIZE as u8, 0, block_size)?;
-				} else {
-					rsum = next_rsum;
-				}
-				if seq_matches {
-					next_rsum = _rsum_part(&buf, RSUM_SIZE as u8, block_size, block_size)?;
-				}
-			}
-
-			// Reduce rsum for lookup to match rsum_bytes of block info
-			let mut hash = rsum & rsum_mask;
-			let mut rsum_list_match = false;
-
-			// First look into the rsum_list (fast negative check)
-			rsum_list_lookups += 1;
-			if rsum_set.contains(&hash) {
-				if seq_matches {
-					let next_hash = next_rsum & rsum_mask;
-					hash ^= next_hash << 16;
-					if rsum_set.contains(&next_hash) {
-						rsum_list_match = true;
-					}
-				} else {
-					rsum_list_match = true;
-				}
-			}
-			if rsum_list_match {
-				let entry = map.get(&hash);
-				rsum_map_lookups += 1;
-				if entry.is_some() {
-					// Found some blocks wich match the rsum of the current buffer.
-					// Calculate md4 checksum of current buffer and reduce it to checksum_bytes.
-					let full_checksum = _md4_part(&buf, CHECKSUM_SIZE as u8, 0, block_size)?;
-					let checksum = &full_checksum[0..checksum_bytes];
-					let block_infos = entry.unwrap().get(&checksum);
-					checksum_lookups += 1;
-					if block_infos.is_some() {
-						// Found some blocks which also match the reduced md4 of the current buffer.
-						checksum_matches += 1;
-						let mut added_instruction = false;
-						//debug!("Matching md4: {:?}", block_infos);
-						for block_info in block_infos.unwrap() {
-							if pos - buffer_size as u64 + block_info.size as u64 <= file_size {
-								// A file can contain several blocks with matching md4 sums.
-								// Check if block ID was already handled in the instructions.
-								if block_ids_found.insert(block_info.block_id) {
-									added_instruction = true;
-									// Add current file offsets to instructions
-									patch_instructions.push(PatchInstruction {
-										source,
-										source_offset: pos - buffer_size as u64,
-										target_offset: block_info.offset,
-										size: block_info.size as u64,
-									});
-								}
-							}
-						}
-						if added_instruction {
-							// A matched local block has been consumed; continue at the next block boundary.
-							buf.drain(0..block_size);
-							continue;
-						}
-					}
-				}
-			}
-
-			// No match found, remove first char from buffer
-			removed_char = buf.drain(0..1).next().unwrap();
-		}
-		let duration = start_time.elapsed().as_millis();
-		let mut rsum_efficiency = 1.0;
-		if rsum_map_lookups > 0 {
-			rsum_efficiency = 1.0
-				- ((checksum_lookups as f64 - checksum_matches as f64) / rsum_map_lookups as f64);
-		}
-		debug!(
-			"Statistics: duration={} ms, rsum_list_lookups={}, rsum_map_lookups={}, checksum_lookups={}, checksum_matches={}, rsum_efficiency={:.3} %",
-			duration, rsum_list_lookups, rsum_map_lookups, checksum_lookups, checksum_matches, rsum_efficiency * 100.0
-		);
-		if rsum_efficiency < 0.4 {
-			warn!(
-				"Inefficient rsum (rsum_list_lookups={}, rsum_map_lookups={}, checksum_lookups={}, checksum_matches={}, rsum_efficiency={:.3} %)",
-				rsum_list_lookups, rsum_map_lookups, checksum_lookups, checksum_matches, rsum_efficiency * 100.0
-			);
-		}
+		scan_file(
+			py,
+			&index,
+			&mut state,
+			file,
+			file_size,
+			source,
+			&progress_callback,
+		)?;
 	}
+
+	let mut patch_instructions = state.patch_instructions;
+	let block_ids_found = state.block_ids_found;
 
 	// Missing blocks need to be fetched from remote.
 	// Add instructions to fetch all contiguous areas.
