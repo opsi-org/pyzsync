@@ -1152,6 +1152,12 @@ fn _read_zsync_file(zsync_file_path: PathBuf) -> Result<ZsyncFileInfo, PyErr> {
 		}
 	}
 
+	if zsync_file_info.block_size == 0 || zsync_file_info.block_size > u16::MAX as u32 {
+		return Err(PyValueError::new_err(format!(
+			"Invalid value for block_size: {}",
+			zsync_file_info.block_size
+		)));
+	}
 	let block_count: u64 = zsync_file_info
 		.length
 		.div_ceil(u64::from(zsync_file_info.block_size));
