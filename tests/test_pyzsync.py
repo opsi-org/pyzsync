@@ -1541,6 +1541,10 @@ def test_errors(tmp_path: Path) -> None:
 	with pytest.raises(ValueError, match="invalid digit found"):
 		read_zsync_file(zsync_file=zsync_file)
 
+	zsync_file.write_text("Blocksize: 2048\nLength: 99999999999999\nHash-Lengths: 1,2,3\n\nabc", encoding="utf-8")
+	with pytest.raises(OSError, match="failed to fill whole buffer"):
+		read_zsync_file(zsync_file=zsync_file)
+
 	for block_size in (0, 65536):
 		zsync_file.write_text(f"Blocksize: {block_size}\nLength: 100\n\n", encoding="utf-8")
 		with pytest.raises(ValueError, match=f"Invalid value for block_size: {block_size}"):

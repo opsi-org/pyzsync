@@ -1001,6 +1001,7 @@ fn rs_write_zsync_file(
 
 fn _read_zsync_file(zsync_file_path: PathBuf) -> Result<ZsyncFileInfo, PyErr> {
 	let file = File::open(zsync_file_path)?;
+	let file_len = file.metadata()?.len();
 	let mut zsync_file_info = ZsyncFileInfo {
 		zsync: "".to_string(),
 		producer: "".to_string(),
@@ -1023,10 +1024,9 @@ fn _read_zsync_file(zsync_file_path: PathBuf) -> Result<ZsyncFileInfo, PyErr> {
 			break;
 		}
 		let mut splitter = line.splitn(2, ':');
-		let opt = splitter.next().unwrap().trim();
-		let val = splitter.next();
-		if val.is_some() {
-			let value = String::from(val.unwrap().trim());
+		let opt = splitter.next().unwrap_or_default().trim();
+		if let Some(val) = splitter.next() {
+			let value = String::from(val.trim());
 			let option = String::from(opt).to_lowercase();
 			debug!("{}={}", option, value);
 			if option == "zsync" {
@@ -1120,33 +1120,33 @@ fn _read_zsync_file(zsync_file_path: PathBuf) -> Result<ZsyncFileInfo, PyErr> {
 	let block_count: u64 = zsync_file_info
 		.length
 		.div_ceil(u64::from(zsync_file_info.block_size));
+	let rsum_bytes = zsync_file_info.rsum_bytes as usize;
+	let checksum_bytes = zsync_file_info.checksum_bytes as usize;
+	// The length of the file info is not trustworthy, do not reserve more blocks than the file can contain.
+	let max_blocks = file_len / (rsum_bytes + checksum_bytes) as u64;
+	zsync_file_info
+		.block_info
+		.reserve(block_count.min(max_blocks) as usize);
 	for block_id in 0..block_count {
-		let mut buf = vec![0u8; zsync_file_info.rsum_bytes as usize];
-		reader.read_exact(&mut buf)?;
-		buf.resize(RSUM_SIZE, 0u8);
-		buf.rotate_right(RSUM_SIZE - zsync_file_info.rsum_bytes as usize);
-		let rsum: u32 = ((buf[0] as u32) << 24)
-			| ((buf[1] as u32) << 16)
-			| ((buf[2] as u32) << 8)
-			| (buf[3] as u32);
+		let mut rsum_buf = [0u8; RSUM_SIZE];
+		reader.read_exact(&mut rsum_buf[RSUM_SIZE - rsum_bytes..])?;
+		let rsum = u32::from_be_bytes(rsum_buf);
 
-		let mut checksum = vec![0u8; zsync_file_info.checksum_bytes as usize];
-		reader.read_exact(&mut checksum)?;
-		checksum.resize(CHECKSUM_SIZE, 0u8);
+		let mut checksum = [0u8; CHECKSUM_SIZE];
+		reader.read_exact(&mut checksum[..checksum_bytes])?;
 
 		let offset = block_id * (zsync_file_info.block_size as u64);
 		let mut b_size: u16 = zsync_file_info.block_size as u16;
 		if block_id + 1 == block_count {
 			b_size = (zsync_file_info.length - offset) as u16;
 		}
-		let block_info = BlockInfo {
+		zsync_file_info.block_info.push(BlockInfo {
 			block_id,
 			offset,
 			size: b_size,
-			checksum: checksum.try_into().unwrap(),
+			checksum,
 			rsum,
-		};
-		zsync_file_info.block_info.push(block_info);
+		});
 	}
 	Ok(zsync_file_info)
 }
