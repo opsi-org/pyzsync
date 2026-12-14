@@ -583,7 +583,8 @@ fn scan_file(
 		// Let the Python interpreter a chance to process signals
 		py.check_signals()?;
 		let limit = next_percent_pos.min(pos + SIGNAL_CHECK_INTERVAL);
-		scanner.advance(state, limit)?;
+		// Do not block other Python threads while scanning
+		py.detach(|| scanner.advance(state, limit))?;
 	}
 	call_progress_callback(py, progress_callback, file_size, file_size)?;
 

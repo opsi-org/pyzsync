@@ -1399,6 +1399,32 @@ def test_patch_file_random_edits(tmp_path: Path, seed: int) -> None:
 	assert sha1 == zsync_info.sha1
 
 
+def test_get_patch_instructions_releases_gil(tmp_path: Path) -> None:
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(randbytes(16_000_000))
+	local_file = tmp_path / "local"
+	local_file.write_bytes(randbytes(16_000_000))
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+	scanning = True
+	ticks = 0
+
+	def ticker() -> None:
+		nonlocal ticks
+		while scanning:
+			ticks += 1
+			time.sleep(0.001)
+
+	thread = Thread(target=ticker)
+	thread.start()
+	try:
+		get_patch_instructions(zsync_info, local_file)
+	finally:
+		scanning = False
+		thread.join()
+
+	assert ticks >= 5
+
+
 def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:
 	local_file = tmp_path / "local"
 	local_file.write_bytes(randbytes(10_000))
