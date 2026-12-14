@@ -299,7 +299,9 @@ class HTTPPatcher(Patcher):
 				raw_data = b""
 				range_pos = self._content_range.start if self._content_range else -1
 
-			raw_data += self._read_response_data(self.chunk_size)
+			chunk = self._read_response_data(self.chunk_size)
+			eof = not chunk
+			raw_data += chunk
 			data = b""
 
 			if self._boundary:
@@ -309,16 +311,21 @@ class HTTPPatcher(Patcher):
 				#   than the overhead of sending multiple parts, regardless of the order
 				#   in which the corresponding byte-range-spec appeared in the received
 				#   Range header field.
+				marker = b"\r\n--" + self._boundary
 				if not self._in_body:
-					idx = raw_data.find(b"\r\n--" + self._boundary)
-					if idx == -1:
-						raise RuntimeError("Failed to read multipart")
+					idx = raw_data.find(marker)
+					if idx == -1 or len(raw_data) < idx + boundary_len + 6:
+						if eof:
+							raise RuntimeError("Failed to read multipart")
+						continue
 					if raw_data[idx + boundary_len + 4 : idx + boundary_len + 6] == b"--":
 						raw_data = b""
 						continue
-					idx2 = raw_data.find(b"\r\n\r\n", boundary_len + 4)
+					idx2 = raw_data.find(b"\r\n\r\n", idx + boundary_len + 4)
 					if idx2 == -1:
-						raise RuntimeError("Failed to read multipart")
+						if eof:
+							raise RuntimeError("Failed to read multipart")
+						continue
 
 					self._part_index += 1
 					part_headers = CaseInsensitiveDict()
@@ -339,10 +346,12 @@ class HTTPPatcher(Patcher):
 					self._in_body = True
 					range_pos = self._content_range.start
 
-				idx = raw_data.find(b"\r\n--" + self._boundary)
+				idx = raw_data.find(marker)
 				if idx == -1:
-					data = raw_data
-					raw_data = b""
+					# The boundary may be split across two chunks, keep a possible boundary prefix.
+					keep = 0 if eof else min(len(marker) - 1, len(raw_data))
+					data = raw_data[: len(raw_data) - keep]
+					raw_data = raw_data[len(raw_data) - keep :]
 				else:
 					data = raw_data[:idx]
 					raw_data = raw_data[idx:]
@@ -355,6 +364,8 @@ class HTTPPatcher(Patcher):
 
 			data_len = len(data)
 			if not data:
+				if not eof or (self._boundary and raw_data):
+					continue
 				raise RuntimeError("Failed to read data")
 
 			# TODO: optimize! memoryview?

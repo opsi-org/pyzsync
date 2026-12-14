@@ -763,10 +763,7 @@ def test_checksum_collisions(tmp_path: Path, mode: str, block_size: int, checksu
 	shutil.rmtree(tmp_path)
 
 
-@pytest.mark.parametrize(
-	"chunk_size",
-	(100, 1_000, 10_000, 100_000),
-)
+@pytest.mark.parametrize("chunk_size", (*range(1, 130), 1_000, 10_000, 100_000))
 def test_http_patcher(tmp_path: Path, chunk_size: int) -> None:
 	target_file = tmp_path / "local"
 
