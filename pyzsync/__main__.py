@@ -53,29 +53,31 @@ def zsync(url: str, *, files: Optional[list[Path]] = None, username: Optional[st
 
 		print(f"Fetching zsync file {url_obj.geturl()}...")
 
-		connection.request("GET", url_obj.path, headers=headers)
+		target = url_obj.path if not url_obj.query else f"{url_obj.path}?{url_obj.query}"
+		connection.request("GET", target, headers=headers)
 		response = connection.getresponse()
 		if response.status != 200:
 			raise RuntimeError(
 				f"Failed to fetch {url_obj.geturl()}: {response.status} - {response.read().decode('utf-8', 'ignore').strip()}"
 			)
-		total_size = int(response.headers["Content-Length"])
+		content_length = response.headers.get("Content-Length")
+		total_size = int(content_length) if content_length else 0
 		position = 0
 		with TemporaryDirectory() as temp_dir:
 			zsync_file = Path(temp_dir) / url_obj.path.split("/")[-1]
 			with open(zsync_file, "wb") as file:
 				last_completed = 0.0
-				while position < total_size:
-					data = response.read(65536)
-					if not data:
-						raise RuntimeError(f"Failed to fetch {url_obj.geturl()}: read only {position / total_size} bytes")
+				while data := response.read(65536):
 					file.write(data)
 					position += len(data)
-					completed = round(position * 100 / total_size, 1)
-					if completed != last_completed:
-						print(f"\r{completed:0.1f} %", end="")
-						last_completed = completed
+					if total_size:
+						completed = round(position * 100 / total_size, 1)
+						if completed != last_completed:
+							print(f"\r{completed:0.1f} %", end="")
+							last_completed = completed
 				print("")
+			if total_size and position < total_size:
+				raise RuntimeError(f"Failed to fetch {url_obj.geturl()}: read only {position} of {total_size} bytes")
 			zsync_info = read_zsync_file(zsync_file)
 	else:
 		zsync_info = read_zsync_file(Path(url_obj.path))
