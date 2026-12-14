@@ -45,6 +45,10 @@ jobs:
       - name: Run ty
         run: uv run ty check pyzsync tests
 
+      - name: Install zsync and zsyncmake for the compatibility tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes zsync
+
       - name: Run cargo test
         run: cargo test --no-default-features
 
