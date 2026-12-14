@@ -2,6 +2,7 @@
 # This code is owned by the uib GmbH, Mainz, Germany (uib.de). All rights reserved.
 # License: AGPL-3.0-only
 
+import copy
 import hashlib
 import os
 import platform
@@ -1038,6 +1039,13 @@ def test_patch_file_http(tmp_path: Path, max_ranges_per_request: int) -> None:
 		assert requests[0].headers["Range"] == "bytes=0-2047"
 
 	shutil.rmtree(tmp_path)
+
+
+def test_patch_instruction_copy() -> None:
+	instruction = PatchInstruction(source=0, source_offset=1, target_offset=2, size=3)
+	for clone in (instruction.copy(), copy.copy(instruction), copy.deepcopy(instruction)):
+		assert clone == instruction
+		assert clone is not instruction
 
 
 def test_optimize_instructions() -> None:

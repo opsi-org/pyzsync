@@ -287,7 +287,7 @@ impl PatchInstruction {
 		self.clone()
 	}
 
-	pub fn __deepcopy__(&self) -> Self {
+	pub fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
 		self.clone()
 	}
 }
