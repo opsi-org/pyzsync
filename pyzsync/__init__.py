@@ -186,7 +186,8 @@ class HTTPPatcher(Patcher):
 		self._read_timeout = read_timeout
 		self._max_ranges_per_request = max_ranges_per_request
 
-		self._pending_instructions = instructions.copy()
+		# Identity based lookup, the number of instructions can be large
+		self._pending_instructions = {id(inst): inst for inst in instructions}
 		self._request_instructions: list[PatchInstruction] = []
 		self._part_instructions: list[PatchInstruction] = []
 
@@ -252,7 +253,7 @@ class HTTPPatcher(Patcher):
 		# Different web servers allow different number of ranges per request and different header sizes.
 		# If number of ranges exceeds the limit, Apache will not indicate an error
 		# but limit the number of ranges returned.
-		for inst in self._pending_instructions:
+		for inst in self._pending_instructions.values():
 			new_request_instructions.append(inst)
 			ranges.append(f"{inst.source_offset}-{inst.source_offset + inst.size - 1}")
 			if len(ranges) >= self._max_ranges_per_request:
@@ -387,15 +388,18 @@ class HTTPPatcher(Patcher):
 					continue
 				raise RuntimeError("Failed to read data")
 
-			# TODO: optimize! memoryview?
+			data_view = memoryview(data)
 			data_start = range_pos
 			data_end = range_pos + data_len - 1
 			completed_instructions = []
 			for inst in self._part_instructions:
 				s_diff = inst.source_offset - data_start
 				e_diff = inst.source_offset + inst.size - 1 - data_end
+				if inst.source_offset > data_end or inst.source_offset + inst.size - 1 < data_start:
+					# The data does not belong to this instruction
+					continue
 
-				rng_data = data
+				rng_data = data_view
 				if s_diff > 0:
 					rng_data = rng_data[s_diff:]
 				if e_diff < 0:
@@ -413,9 +417,7 @@ class HTTPPatcher(Patcher):
 
 			for inst in completed_instructions:
 				self._part_instructions.remove(inst)
-				if inst in self._pending_instructions:
-					self._pending_instructions.remove(inst)
-				else:
+				if self._pending_instructions.pop(id(inst), None) is None:
 					logger.warning("Instruction %r was processed more than once", inst)
 
 			range_pos += data_len
