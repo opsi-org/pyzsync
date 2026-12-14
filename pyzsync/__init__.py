@@ -203,8 +203,11 @@ class HTTPPatcher(Patcher):
 
 	def _send_request(self) -> tuple[int, CaseInsensitiveDict]:
 		conn_class = HTTPConnection if self._url.scheme == "http" else HTTPSConnection
+		target = self._url.path or "/"
+		if self._url.query:
+			target = f"{target}?{self._url.query}"
 		self._session = conn_class(self._url.netloc, timeout=self._read_timeout, blocksize=self.chunk_size)
-		self._session.request("GET", self._url.path, headers=self._headers)
+		self._session.request("GET", target, headers=self._headers)
 		self._response = self._session.getresponse()
 		return self._response.status, CaseInsensitiveDict(dict(self._response.getheaders()))
 
