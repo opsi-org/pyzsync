@@ -15,7 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import HTTPServer
-from io import BufferedReader
+from io import BufferedReader, BytesIO
 from pathlib import Path
 from random import randbytes
 from socketserver import ThreadingMixIn
@@ -1047,6 +1047,23 @@ def test_patch_file_http(tmp_path: Path, max_ranges_per_request: int) -> None:
 		assert requests[0].headers["Range"] == "bytes=0-2047"
 
 	shutil.rmtree(tmp_path)
+
+
+def test_patcher_per_second(monkeypatch: pytest.MonkeyPatch) -> None:
+	now = [0.0]
+	monkeypatch.setattr("pyzsync.time.time", lambda: now[0])
+	patcher = Patcher(instructions=[], target_file=BytesIO())
+
+	now[0] = 1.0
+	patcher.total_position = 1000
+	patcher._call_progress_listeners()
+	assert patcher.per_second == 300
+
+	# The rate is calculated since the last call, not since the start
+	now[0] = 2.0
+	patcher.total_position = 3000
+	patcher._call_progress_listeners()
+	assert patcher.per_second == 810
 
 
 def test_patch_instruction_copy() -> None:
