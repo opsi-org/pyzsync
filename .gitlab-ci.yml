@@ -1,4 +1,4 @@
-image: docker.uib.gmbh/opsi/dev/pybuilder:deb9
+image: docker.uib.gmbh/opsi/dev/opsi-builder:deb9
 
 stages:
   - test
@@ -7,7 +7,8 @@ stages:
 pytest-macos:
   stage: test
   tags:
-    - catalina-py313-x64
+    - macos
+    - x64
   script:
     - export UV_PYTHON="3.13"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -27,7 +28,8 @@ pytest-macos:
 pytest-windows:
   stage: test
   tags:
-    - win10-x64
+    - windows
+    - x64
   script:
     - git config --global -l
     - git config --global core.autocrlf false
@@ -52,6 +54,9 @@ pytest-windows:
 
 pytest-linux:
   stage: test
+  tags:
+    - docker
+    - x64
   script:
     - apt update
     # need tar, gzip, zsnyc and zsyncmake for tests
@@ -73,6 +78,9 @@ pytest-linux:
 
 pylint-pytest:
   stage: test
+  tags:
+    - docker
+    - x64
   needs:
     # We want to combine test coverage from all test jobs
     - job: pytest-windows
@@ -114,7 +122,8 @@ uibpypi-windows-py310-x86:
   stage: publish
   when: manual
   tags:
-    - win10-x64
+    - windows
+    - x64
   script:
     - $Env:UV_PYTHON_INSTALL_DIR = "c:\\uv\\python"
     - $Env:UV_CACHE_DIR = "c:\\uv\\cache"
@@ -131,7 +140,8 @@ uibpypi-macos-py310-x64:
   stage: publish
   when: manual
   tags:
-    - catalina-py311-x64
+    - macos
+    - x64
   script:
     - export UV_PYTHON="3.10"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -144,6 +154,9 @@ uibpypi-macos-py310-x64:
 
 uibpypi-linux-py310-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.10"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -158,7 +171,8 @@ uibpypi-windows-py311-x86:
   stage: publish
   when: manual
   tags:
-    - win10-x64
+    - windows
+    - x64
   script:
     - $Env:UV_PYTHON_INSTALL_DIR = "c:\\uv\\python"
     - $Env:UV_CACHE_DIR = "c:\\uv\\cache"
@@ -174,7 +188,8 @@ uibpypi-windows-py311-x86:
 uibpypi-macos-py311-x64:
   stage: publish
   tags:
-    - catalina-py311-x64
+    - macos
+    - x64
   script:
     - export UV_PYTHON="3.11"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -187,6 +202,9 @@ uibpypi-macos-py311-x64:
 
 uibpypi-linux-py311-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.11"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -199,7 +217,8 @@ uibpypi-linux-py311-x64:
 uibpypi-linux-py311-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.11"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -212,6 +231,9 @@ uibpypi-linux-py311-arm64:
 # Python 3.12
 uibpypi-linux-py312-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.12"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -224,7 +246,8 @@ uibpypi-linux-py312-x64:
 uibpypi-linux-py312-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.12"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -237,6 +260,9 @@ uibpypi-linux-py312-arm64:
 # Python 3.13
 uibpypi-linux-py313-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.13"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -249,7 +275,8 @@ uibpypi-linux-py313-x64:
 uibpypi-linux-py313-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.13"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -262,6 +289,9 @@ uibpypi-linux-py313-arm64:
 # Python 3.14
 uibpypi-linux-py314-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.14"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -274,7 +304,8 @@ uibpypi-linux-py314-x64:
 uibpypi-linux-py314-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.14"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -287,6 +318,9 @@ uibpypi-linux-py314-arm64:
 # Python 3.14 free threading
 uibpypi-linux-py314t-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.14t"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -299,7 +333,8 @@ uibpypi-linux-py314t-x64:
 uibpypi-linux-py314t-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.14t"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -312,6 +347,9 @@ uibpypi-linux-py314t-arm64:
 # Python 3.15
 uibpypi-linux-py315-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.15"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -324,7 +362,8 @@ uibpypi-linux-py315-x64:
 uibpypi-linux-py315-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.15"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -337,6 +376,9 @@ uibpypi-linux-py315-arm64:
 # Python 3.15 free threading
 uibpypi-linux-py315t-x64:
   stage: publish
+  tags:
+    - docker
+    - x64
   script:
     - export UV_PYTHON="3.15t"
     - export UV_PYTHON_PREFERENCE="only-managed"
@@ -349,7 +391,8 @@ uibpypi-linux-py315t-x64:
 uibpypi-linux-py315t-arm64:
   stage: publish
   tags:
-    - docker-arm64
+    - docker
+    - arm64
   script:
     - export UV_PYTHON="3.15t"
     - export UV_PYTHON_PREFERENCE="only-managed"
