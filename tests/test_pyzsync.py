@@ -863,6 +863,27 @@ def test_http_patcher_does_not_modify_headers() -> None:
 		assert dict(headers.items()) == {"X-Test": "1"}
 
 
+def test_patch_file_replaces_output_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+	output_file = tmp_path / "output"
+	output_file.write_bytes(b"old")
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(b"new data")
+	instructions = [PatchInstruction(source=SOURCE_REMOTE, source_offset=0, target_offset=0, size=8)]
+	orig_unlink = Path.unlink
+
+	def unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+		assert self != output_file, "The output file must not be removed before it is replaced"
+		orig_unlink(self, *args, **kwargs)
+
+	monkeypatch.setattr(Path, "unlink", unlink)
+
+	def patcher_factory(instructions: list[PatchInstruction], target_file: BinaryIO) -> Patcher:
+		return FilePatcher(instructions, target_file, remote_file)
+
+	patch_file(output_file, instructions, patcher_factory, delete_files=False)
+	assert output_file.read_bytes() == b"new data"
+
+
 def test_patch_file_local(tmp_path: Path) -> None:
 	remote_file = tmp_path / "remote"
 	remote_zsync_file = tmp_path / "remote.zsync"

@@ -551,12 +551,9 @@ def patch_file(
 			patcher.run()
 	logger.debug("Temp file '%s' patching completed", tmp_file)
 
-	if output_file.exists():
-		logger.debug("Removing output file '%s'", output_file)
-		output_file.unlink()
-
 	logger.debug("Moving temp file '%s' to output file '%s'", tmp_file, output_file)
-	tmp_file.rename(output_file)
+	# Replace atomically, the output file must never be missing
+	tmp_file.replace(output_file)
 
 	if delete_files:
 		for file in files:
