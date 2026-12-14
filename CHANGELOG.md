@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+### Changed
+- Speed up the search for matching blocks in local files (rolling window over a read buffer, bit filters for the block lookup)
+- Release the GIL while scanning, hashing and calculating checksums
+- Hash blocks in batches with the SIMD MD4 implementation
+- Merge adjacent patch instructions of local files
+- Skip the scan of identical local files even if a progress callback is set
+- `get_patch_instructions` no longer creates missing local files
+- The progress callback of `get_patch_instructions` reports the position in the file and the file size
+- `optimize_instructions` no longer sorts the passed list in place
+- Write zsync files atomically
+
+### Fixed
+- Fix corrupted data if a multipart boundary is split across chunks in `HTTPPatcher`
+- Write the `url` of `ZsyncFileInfo` to the zsync file
+- Report write errors when writing a zsync file
+- Fix a stack overflow in threads with a small stack
+- Fix `copy.deepcopy` for `PatchInstruction`
+- Find blocks at the end of local files and the last block of the remote file
+- Keep the query string of URLs in `HTTPPatcher`
+- Close the HTTP connections of `HTTPPatcher`
+- Calculate the transfer rate since the last progress update
+- Validate the block size when reading a zsync file
+- Replace the output file of `patch_file` atomically and do not modify the passed lists and headers
+
 ## [1.5.5] - 2026-09-24
 ### Added
 - Add Python 3.15 support
