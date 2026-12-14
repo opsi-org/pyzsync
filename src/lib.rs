@@ -1016,6 +1016,8 @@ fn _write_zsync_file(zsync_file_info: ZsyncFileInfo, zsync_file_path: PathBuf) -
 		// Write leading checksum_bytes of the checksum
 		file.write_all(&block_info.checksum[0..(zsync_file_info.checksum_bytes as usize)])?;
 	}
+	// BufWriter ignores errors on drop, so flush explicitly to report them.
+	file.flush()?;
 	Ok(())
 }
 
