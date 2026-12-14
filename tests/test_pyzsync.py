@@ -1356,6 +1356,13 @@ def test_get_patch_instructions_unaligned_block_at_end(tmp_path: Path) -> None:
 	assert instructions == [PatchInstruction(source=0, source_offset=100, target_offset=0, size=2048)]
 
 
+def test_get_patch_instructions_seq_match_with_zero_padding(tmp_path: Path) -> None:
+	# Local data and the (shorter) last block of the remote file are followed by the end of the file
+	remote_data = randbytes(2048 + 500)
+	instructions = get_instructions_for_data(tmp_path, remote_data, randbytes(4113) + remote_data)
+	assert PatchInstruction(source=0, source_offset=4113, target_offset=0, size=2048) in instructions
+
+
 def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:
 	local_file = tmp_path / "local"
 	local_file.write_bytes(randbytes(10_000))

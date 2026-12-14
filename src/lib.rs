@@ -716,7 +716,8 @@ fn rs_get_patch_instructions(
 				let _byte = read_it.next();
 				if _byte.is_none() {
 					// End of file, fill buffer with zeroes
-					buf.push(0u8);
+					added_char = 0u8;
+					buf.push(added_char);
 				} else {
 					added_char = _byte.unwrap().unwrap();
 					buf.push(added_char);
