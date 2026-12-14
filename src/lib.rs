@@ -342,7 +342,7 @@ fn _rsum_part(block: &[u8], num_bytes: u8, offset: usize, len: usize) -> Result<
 		let c = u16::from(byte);
 		a = a.wrapping_add(c);
 		b = b.wrapping_add(rlen.wrapping_mul(c));
-		rlen -= 1;
+		rlen = rlen.wrapping_sub(1);
 	}
 	let mut res: u32 = ((a as u32) << 16) + b as u32;
 	if num_bytes < 4 {
@@ -1222,5 +1222,14 @@ mod tests {
 		let data = vec![0u8; 2048];
 		let rsum = _rsum(&data, 4).unwrap();
 		assert_eq!(rsum, 0);
+	}
+
+	#[test]
+	fn test_rsum_large_block() {
+		// Block lengths above u16::MAX must not overflow the position counter.
+		let data = vec![1u8; 70_000];
+		let sum: u64 = (1..=70_000u64).sum();
+		let expected = (((70_000u64 & 0xffff) << 16) + (sum & 0xffff)) as u32;
+		assert_eq!(_rsum(&data, 4).unwrap(), expected);
 	}
 }

@@ -138,6 +138,14 @@ def test_rsum() -> None:
 	assert hex(rsum(bblock, 1)) == "0xa0"
 
 
+@pytest.mark.parametrize("size", (0, 65_535, 65_536, 65_537, 200_000))
+def test_rsum_large_block(size: int) -> None:
+	block = randbytes(size)
+	expected_a = sum(block) & 0xFFFF
+	expected_b = sum((size - idx) * char for idx, char in enumerate(block)) & 0xFFFF
+	assert rsum(block, 4) == (expected_a << 16) + expected_b
+
+
 @pytest.mark.parametrize(
 	"rsum_bytes, block_size",
 	(
