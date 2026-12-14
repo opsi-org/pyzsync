@@ -1445,6 +1445,91 @@ def test_get_patch_instructions_last_block_with_seq_matches(tmp_path: Path) -> N
 	assert sum(inst.size for inst in instructions if inst.source == 0) == 2048 + 500
 
 
+def covered_blocks(instructions: list[PatchInstruction], length: int, block_size: int = 2048) -> set[int]:
+	"""Ids of the blocks of the remote file which are completely read from local files by the instructions."""
+	local_ranges = [(inst.target_offset, inst.target_offset + inst.size) for inst in instructions if inst.source != SOURCE_REMOTE]
+	return {
+		block_id
+		for block_id in range((length + block_size - 1) // block_size)
+		if any(start <= block_id * block_size and min((block_id + 1) * block_size, length) <= end for start, end in local_ranges)
+	}
+
+
+def assert_local_instructions_valid(instructions: list[PatchInstruction], remote_data: bytes, local_data: bytes) -> None:
+	for inst in instructions:
+		if inst.source != SOURCE_REMOTE:
+			assert (
+				local_data[inst.source_offset : inst.source_offset + inst.size]
+				== remote_data[inst.target_offset : inst.target_offset + inst.size]
+			)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_get_patch_instructions_finds_all_placed_blocks(tmp_path: Path, seed: int) -> None:
+	# Without sequential matches every block which is contained in the local file must be found, at any offset
+	rnd = Random(seed)
+	block_size = 2048
+	block_count = rnd.randint(1, 12)
+	short_last_block = rnd.random() < 0.5
+	remote_data = rnd.randbytes(block_count * block_size - (rnd.randint(1, block_size - 1) if short_last_block else 0))
+	blocks = [remote_data[pos : pos + block_size] for pos in range(0, len(remote_data), block_size)]
+	last_id = len(blocks) - 1
+
+	placed = [block_id for block_id in range(len(blocks)) if rnd.random() < 0.5]
+	rnd.shuffle(placed)
+	# The zero padded short last block can only be found at the end of the local file
+	last_at_end = short_last_block and last_id in placed
+	if last_at_end:
+		placed.remove(last_id)
+		placed.append(last_id)
+	local_data = b"".join(rnd.randbytes(rnd.randint(0, 3000)) + blocks[block_id] for block_id in placed)
+
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(remote_data)
+	local_file = tmp_path / "local"
+	local_file.write_bytes(local_data)
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+	zsync_info.seq_matches = 1
+
+	instructions = get_patch_instructions(zsync_info, local_file)
+
+	assert covered_blocks(instructions, len(remote_data)) == set(placed)
+	assert_local_instructions_valid(instructions, remote_data, local_data)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_get_patch_instructions_finds_block_runs(tmp_path: Path, seed: int) -> None:
+	# With sequential matches a block is found if the following block follows it in the local file
+	rnd = Random(seed)
+	block_size = 2048
+	block_count = rnd.randint(3, 12)
+	remote_data = rnd.randbytes(block_count * block_size - rnd.choice((0, 1, 500, 2047)))
+	last_id = (len(remote_data) - 1) // block_size
+	first = rnd.randint(0, last_id - 1)
+	last = rnd.randint(first + 1, last_id)
+	run = remote_data[first * block_size : (last + 1) * block_size]
+	if last == last_id:
+		# The last block is followed by the zero padding at the end of the file
+		suffix = b""
+		expected = set(range(first, last + 1))
+	else:
+		suffix = rnd.randbytes(rnd.randint(1, 3000))
+		expected = set(range(first, last))
+	local_data = rnd.randbytes(rnd.randint(0, 5000)) + run + suffix
+
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(remote_data)
+	local_file = tmp_path / "local"
+	local_file.write_bytes(local_data)
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+	assert zsync_info.seq_matches == 2
+
+	instructions = get_patch_instructions(zsync_info, local_file)
+
+	assert covered_blocks(instructions, len(remote_data)) == expected
+	assert_local_instructions_valid(instructions, remote_data, local_data)
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_patch_file_random_edits(tmp_path: Path, seed: int) -> None:
 	rnd = Random(seed)
