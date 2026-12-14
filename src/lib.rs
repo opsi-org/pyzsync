@@ -349,6 +349,7 @@ fn _calc_block_infos(
 	block_size: u16,
 	mut rsum_bytes: u8,
 	mut checksum_bytes: u8,
+	hashes: Hashes,
 	progress_callback: Py<PyAny>,
 ) -> PyResult<BlockInfosAndHashes> {
 	if block_size != 2048 && block_size != 4096 {
@@ -389,6 +390,7 @@ fn _calc_block_infos(
 				block_size as usize,
 				rsum_bytes,
 				checksum_bytes,
+				hashes,
 				|_, _| Ok(()),
 			)
 		})
@@ -399,6 +401,7 @@ fn _calc_block_infos(
 			block_size as usize,
 			rsum_bytes,
 			checksum_bytes,
+			hashes,
 			|position, total| call_progress_callback(py, &progress_callback, position, total),
 		)
 	}
@@ -406,7 +409,15 @@ fn _calc_block_infos(
 
 type BlockInfosAndHashes = (Vec<BlockInfo>, [u8; 20], [u8; 32]);
 
-/// Calculate the block infos, the SHA-1 and the SHA-256 of a file.
+/// The hashes of the whole file to calculate.
+#[derive(Clone, Copy)]
+struct Hashes {
+	sha1: bool,
+	sha256: bool,
+}
+
+/// Calculate the block infos and the requested hashes of a file.
+/// The digest of a hash which was not requested is filled with zeros.
 /// The progress function is called with the number of processed blocks and the block count.
 fn calc_blocks(
 	mut file: File,
@@ -414,10 +425,11 @@ fn calc_blocks(
 	block_size: usize,
 	rsum_bytes: u8,
 	checksum_bytes: u8,
+	hashes: Hashes,
 	mut progress: impl FnMut(u64, u64) -> PyResult<()>,
 ) -> PyResult<BlockInfosAndHashes> {
-	let mut sha1 = Sha1::new();
-	let mut sha256 = Sha256::new();
+	let mut sha1 = hashes.sha1.then(Sha1::new);
+	let mut sha256 = hashes.sha256.then(Sha256::new);
 	let block_count: u64 = size.div_ceil(block_size as u64);
 	let mut block_infos: Vec<BlockInfo> = Vec::with_capacity(block_count as usize);
 	let mut buf = vec![0u8; block_size * BLOCKS_PER_BATCH];
@@ -431,8 +443,12 @@ fn calc_blocks(
 		let batch_offset = block_id * block_size as u64;
 		let batch_len = (size - batch_offset).min((batch_blocks * block_size) as u64) as usize;
 		file.read_exact(&mut buf[..batch_len])?;
-		sha1.update(&buf[..batch_len]);
-		sha256.update(&buf[..batch_len]);
+		if let Some(sha1) = sha1.as_mut() {
+			sha1.update(&buf[..batch_len]);
+		}
+		if let Some(sha256) = sha256.as_mut() {
+			sha256.update(&buf[..batch_len]);
+		}
 		// The last block is padded with zeros
 		buf[batch_len..batch_blocks * block_size].fill(0);
 
@@ -467,8 +483,8 @@ fn calc_blocks(
 	}
 	Ok((
 		block_infos,
-		sha1.finalize().into(),
-		sha256.finalize().into(),
+		sha1.map_or([0u8; 20], |sha1| sha1.finalize().into()),
+		sha256.map_or([0u8; 32], |sha256| sha256.finalize().into()),
 	))
 }
 
@@ -487,6 +503,10 @@ fn rs_calc_block_infos(
 		block_size,
 		rsum_bytes,
 		checksum_bytes,
+		Hashes {
+			sha1: false,
+			sha256: false,
+		},
 		progress_callback,
 	)?;
 	Ok(result.0)
@@ -801,6 +821,10 @@ fn _create_zsync_info(
 		block_size,
 		rsum_bytes,
 		checksum_bytes,
+		Hashes {
+			sha1: true,
+			sha256: !legacy_mode,
+		},
 		progress_callback,
 	)?;
 	let file_name = file_path
@@ -818,11 +842,7 @@ fn _create_zsync_info(
 		filename: file_name.clone(),
 		url: file_name,
 		sha1: sha1_digest,
-		sha256: if legacy_mode {
-			[0u8; 32]
-		} else {
-			sha256_digest
-		},
+		sha256: sha256_digest,
 		mtime,
 		length: size,
 		block_size: block_size as u32,
