@@ -1596,6 +1596,24 @@ def test_calc_block_infos_progress(tmp_path: Path) -> None:
 		calc_block_infos(test_file, 4096, 4, 16, progress_callback=lambda *_: True)
 
 
+@pytest.mark.parametrize("size", (0, 1, 2048, 256 * 2048, 256 * 2048 + 1, 700_000))
+def test_calc_block_infos_matches_single_block_functions(tmp_path: Path, size: int) -> None:
+	test_file = tmp_path / "test"
+	data = randbytes(size)
+	test_file.write_bytes(data)
+	block_size = 2048
+
+	block_infos = calc_block_infos(test_file, block_size, 3, 5)
+
+	assert len(block_infos) == (size + block_size - 1) // block_size
+	for block_info in block_infos:
+		block = data[block_info.offset : block_info.offset + block_size]
+		assert block_info.size == len(block)
+		padded_block = block.ljust(block_size, b"\0")
+		assert block_info.checksum == md4(padded_block, 5)
+		assert block_info.rsum == rsum(padded_block, 3)
+
+
 def test_create_zsync_info_progress(tmp_path: Path) -> None:
 	test_file = tmp_path / "test"
 	test_file.write_bytes(b"\0" * 1_000_000)

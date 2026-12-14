@@ -30,6 +30,8 @@ const PYZSYNC_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRODUCER_NAME: &str = "pyzsync";
 const SOURCE_REMOTE: i8 = -1;
 const IO_BUFFER_SIZE: usize = 1024 * 1024;
+// Number of blocks which are read and hashed together
+const BLOCKS_PER_BATCH: usize = 256;
 // Interval (in bytes) of the local file scan in which pending Python signals are processed
 const SIGNAL_CHECK_INTERVAL: u64 = 64 * 1024;
 
@@ -424,7 +426,6 @@ fn call_progress_callback(
 	Ok(())
 }
 
-#[allow(clippy::type_complexity)]
 fn _calc_block_infos(
 	py: Python<'_>,
 	file_path: &Path,
@@ -432,7 +433,7 @@ fn _calc_block_infos(
 	mut rsum_bytes: u8,
 	mut checksum_bytes: u8,
 	progress_callback: Py<PyAny>,
-) -> Result<(Vec<BlockInfo>, [u8; 20], [u8; 32]), PyErr> {
+) -> PyResult<BlockInfosAndHashes> {
 	if block_size != 2048 && block_size != 4096 {
 		return Err(PyValueError::new_err(format!(
 			"Invalid value for block_size: {}",
@@ -460,53 +461,98 @@ fn _calc_block_infos(
 		)));
 	}
 
+	let file = File::open(file_path)?;
+	let size = file.metadata()?.len();
+	if progress_callback.is_none(py) {
+		// Nobody needs the GIL while the file is hashed
+		py.detach(|| {
+			calc_blocks(
+				file,
+				size,
+				block_size as usize,
+				rsum_bytes,
+				checksum_bytes,
+				|_, _| Ok(()),
+			)
+		})
+	} else {
+		calc_blocks(
+			file,
+			size,
+			block_size as usize,
+			rsum_bytes,
+			checksum_bytes,
+			|position, total| call_progress_callback(py, &progress_callback, position, total),
+		)
+	}
+}
+
+type BlockInfosAndHashes = (Vec<BlockInfo>, [u8; 20], [u8; 32]);
+
+/// Calculate the block infos, the SHA-1 and the SHA-256 of a file.
+/// The progress function is called with the number of processed blocks and the block count.
+fn calc_blocks(
+	mut file: File,
+	size: u64,
+	block_size: usize,
+	rsum_bytes: u8,
+	checksum_bytes: u8,
+	mut progress: impl FnMut(u64, u64) -> PyResult<()>,
+) -> PyResult<BlockInfosAndHashes> {
 	let mut sha1 = Sha1::new();
 	let mut sha256 = Sha256::new();
-	let file = File::open(file_path)?;
-	let size = file_path.metadata()?.len();
-	let block_count: u64 = size.div_ceil(u64::from(block_size));
+	let block_count: u64 = size.div_ceil(block_size as u64);
 	let mut block_infos: Vec<BlockInfo> = Vec::with_capacity(block_count as usize);
-	let mut reader = BufReader::with_capacity(IO_BUFFER_SIZE, file);
-	let mut block = vec![0u8; block_size as usize];
+	let mut buf = vec![0u8; block_size * BLOCKS_PER_BATCH];
 
-	call_progress_callback(py, &progress_callback, 0, block_count)?;
+	progress(0, block_count)?;
 
-	for block_id in 0..block_count {
-		let offset = block_id * block_size as u64;
-		let mut buf_size = block_size as usize;
-		if block_id == block_count - 1 {
-			buf_size = (size - offset) as usize;
-		}
-		reader.read_exact(&mut block[..buf_size])?;
-		sha1.update(&block[..buf_size]);
-		sha256.update(&block[..buf_size]);
-		if buf_size < block.len() {
-			block[buf_size..].fill(0);
-		}
+	let mut block_id: u64 = 0;
+	while block_id < block_count {
+		// Process several blocks at once to be able to calculate multiple md4 checksums in parallel
+		let batch_blocks = (block_count - block_id).min(BLOCKS_PER_BATCH as u64) as usize;
+		let batch_offset = block_id * block_size as u64;
+		let batch_len = (size - batch_offset).min((batch_blocks * block_size) as u64) as usize;
+		file.read_exact(&mut buf[..batch_len])?;
+		sha1.update(&buf[..batch_len]);
+		sha256.update(&buf[..batch_len]);
+		// The last block is padded with zeros
+		buf[batch_len..batch_blocks * block_size].fill(0);
 
-		let mut checksum = [0u8; CHECKSUM_SIZE];
+		let batch = &buf[..batch_blocks * block_size];
+		let mut checksums = vec![[0u8; CHECKSUM_SIZE]; batch_blocks];
 		if checksum_bytes > 0 {
-			checksum = _md4(&block, checksum_bytes)?;
+			for (checksum, (_, digest)) in checksums
+				.iter_mut()
+				.zip(md4::md4_many(batch.chunks_exact(block_size)))
+			{
+				*checksum = digest;
+				checksum[checksum_bytes as usize..].fill(0);
+			}
 		}
 
-		let mut rsum: u32 = 0;
-		if rsum_bytes > 0 {
-			rsum = _rsum(&block, rsum_bytes)?;
+		for (idx, block) in batch.chunks_exact(block_size).enumerate() {
+			let offset = batch_offset + (idx * block_size) as u64;
+			let mut rsum: u32 = 0;
+			if rsum_bytes > 0 {
+				rsum = _rsum(block, rsum_bytes)?;
+			}
+			block_infos.push(BlockInfo {
+				block_id,
+				offset,
+				size: (size - offset).min(block_size as u64) as u16,
+				checksum: checksums[idx],
+				rsum,
+			});
+			block_id += 1;
+			progress(block_id, block_count)?;
 		}
-
-		let block_info = BlockInfo {
-			block_id,
-			offset,
-			size: buf_size as u16,
-			checksum,
-			rsum,
-		};
-		block_infos.push(block_info);
-		call_progress_callback(py, &progress_callback, block_id + 1, block_count)?;
 	}
-	let sha1_digest = sha1.finalize();
-	let sha256_digest = sha256.finalize();
-	Ok((block_infos, sha1_digest.into(), sha256_digest.into()))
+	Ok((
+		block_infos,
+		sha1.finalize().into(),
+		sha256.finalize().into(),
+	))
 }
 
 #[pyfunction]
