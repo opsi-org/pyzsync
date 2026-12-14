@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import socket
+import threading
 import time
 from collections import Counter
 from contextlib import closing, contextmanager
@@ -1246,6 +1247,26 @@ def test_create_zsync_file_multi_thread_no_crash(tmp_path: Path) -> None:
 
 	for thread in threads:
 		thread.join(10)
+
+
+def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:
+	local_file = tmp_path / "local"
+	local_file.write_bytes(randbytes(10_000))
+	zsync_info = make_zsync_file_info(local_file)
+	result: list[list[PatchInstruction]] = []
+
+	def task() -> None:
+		result.append(get_patch_instructions(zsync_info, local_file))
+
+	old_stack_size = threading.stack_size(256 * 1024)
+	try:
+		thread = Thread(target=task)
+		thread.start()
+		thread.join(10)
+	finally:
+		threading.stack_size(old_stack_size)
+
+	assert result == [[PatchInstruction(source=0, source_offset=0, target_offset=0, size=10_000)]]
 
 
 def test_errors(tmp_path: Path) -> None:

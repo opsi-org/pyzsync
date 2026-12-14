@@ -512,13 +512,13 @@ fn rs_calc_block_infos(
 }
 
 fn _sha1_file(file_path: &Path) -> PyResult<[u8; 20]> {
-	let file = File::open(file_path)?;
-	let mut reader = BufReader::with_capacity(IO_BUFFER_SIZE, file);
+	let mut file = File::open(file_path)?;
 	let mut sha1 = Sha1::new();
-	let mut buffer = [0u8; 1024 * 1024];
+	// Keep the buffer on the heap, stacks of threads can be small (e.g. 512 KiB on macOS)
+	let mut buffer = vec![0u8; IO_BUFFER_SIZE];
 
 	loop {
-		let bytes_read = reader.read(&mut buffer)?;
+		let bytes_read = file.read(&mut buffer)?;
 		if bytes_read == 0 {
 			break;
 		}
