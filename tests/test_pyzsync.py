@@ -381,7 +381,7 @@ def test_get_patch_instructions(tmp_path: Path) -> None:
 		positions.append((pos, total))
 
 	instructions = get_patch_instructions(info, local_file, progress_callback=progress_callback)
-	assert positions == [(0, 12288), (4096, 12288), (6144, 12288), (8192, 12288), (10240, 12288), (12288, 12288)]
+	assert positions == [(0, 13105), (4096, 13105), (6144, 13105), (8192, 13105), (10240, 13105), (13105, 13105)]
 
 	def progress_callback_abort(pos: int, total: int) -> bool:
 		return pos > 0
@@ -1338,6 +1338,22 @@ def test_create_zsync_file_multi_thread_no_crash(tmp_path: Path) -> None:
 
 	for thread in threads:
 		thread.join(10)
+
+
+def get_instructions_for_data(tmp_path: Path, remote_data: bytes, local_data: bytes) -> list[PatchInstruction]:
+	remote_file = tmp_path / "remote"
+	remote_file.write_bytes(remote_data)
+	local_file = tmp_path / "local"
+	local_file.write_bytes(local_data)
+	zsync_info = create_zsync_info(remote_file, legacy_mode=False)
+	return get_patch_instructions(zsync_info, local_file)
+
+
+def test_get_patch_instructions_unaligned_block_at_end(tmp_path: Path) -> None:
+	# A full block which starts near the end of a short local file must be found
+	block = randbytes(2048)
+	instructions = get_instructions_for_data(tmp_path, block, randbytes(100) + block)
+	assert instructions == [PatchInstruction(source=0, source_offset=100, target_offset=0, size=2048)]
 
 
 def test_get_patch_instructions_small_thread_stack(tmp_path: Path) -> None:

@@ -655,8 +655,8 @@ fn rs_get_patch_instructions(
 		let buffer_size = block_size * 2;
 		let mut buf: Vec<u8> = Vec::with_capacity(buffer_size);
 		let mut pos = 0;
-		let end_pos: u64 =
-			(((file_size as f64 / buffer_size as f64).floor() + 1.0) * buffer_size as f64) as u64;
+		// The window must be moved over every start offset of the file.
+		let end_pos: u64 = file_size + buffer_size as u64;
 		let mut percent: u8 = 0;
 		let mut rsum = 0;
 		let mut next_rsum = 0;
